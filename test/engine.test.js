@@ -862,7 +862,7 @@ test('2.0 jackpot: the machine is kinder to the player in last place', () => {
     const b = luckGame(); b.seed = k; b.players[0].cash = 40000; b.luck.mark = H.POT_CAP;
     if (H.spin(b, 200).find((x) => x.t === 'spin').win) leadWins++;
   }
-  assert.ok(lastWins > leadWins * 1.6, lastWins + ' vs ' + leadWins);
+  assert.ok(lastWins > leadWins * 1.3, lastWins + ' vs ' + leadWins);
 });
 
 test('2.0 go big: one even flip on wins up to the limit; bigger wins pay at once', () => {
@@ -945,4 +945,31 @@ test('1.9 luck can be switched off, and saved games from before it still play on
   const old = luckGame(); delete old.luck; old.players.forEach((p) => { delete p.spins; p.kind = 'bot'; });
   let n = 0; while (old.phase !== 'over' && n++ < 60000) H.botStep(old);
   assert.strictEqual(old.phase, 'over');
+});
+
+test('2.2 you can ask a bot for more cash on its deal, once', () => {
+  let seen = { more: 0, part: 0, none: 0 };
+  for (let g = 0; g < 400 && seen.more + seen.part + seen.none < 60; g++) {
+    const s = H.newGame({ players: [{ name: 'You', kind: 'human', token: 0 }, { name: 'B1', kind: 'bot', token: 1 }, { name: 'B2', kind: 'bot', token: 2 }], maxRounds: 15, seed: 900 + g });
+    let steps = 0;
+    while (s.phase !== 'over' && s.phase !== 'deal' && steps++ < 4000) {
+      if (s.players[s.turn].kind === 'bot' || s.phase !== 'roll' && s.phase !== 'end' && s.phase !== 'buy') { H.botStep(s); continue; }
+      if (s.phase === 'buy') { H.buy(s); continue; }
+      if (s.phase === 'roll') { H.roll(s); continue; }
+      H.endTurn(s);
+    }
+    if (s.phase !== 'deal' || !s.proposal) continue;
+    const before = s.proposal.cashGive, bot = s.players[s.proposal.from].cash;
+    const ev = H.counterProposal(s, 500);
+    assert.equal(ev.length, 1);
+    assert.ok(s.proposal.countered);
+    assert.equal(H.counterProposal(s, 500).length, 0, 'only one try');
+    const add = s.proposal.cashGive - before;
+    assert.ok(add >= 0 && add <= 500 && add % 50 === 0);
+    assert.ok(add <= bot, 'bot never offers cash it lacks');
+    if (add === 500) seen.more++; else if (add) seen.part++; else seen.none++;
+    const ev2 = H.answerProposal(s, true);
+    assert.ok(ev2.length > 0);
+  }
+  assert.ok(seen.more + seen.part > 0, 'bots sometimes pay more: ' + JSON.stringify(seen));
 });

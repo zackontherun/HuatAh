@@ -811,6 +811,45 @@ button.online.pass{background:#fffaf0;border-color:#e8cf8f;color:#5a2a00}
 .sheet.over .foot button{white-space:nowrap;margin:0;padding-left:12px;padding-right:12px}
 .sheet.over .breakdown,.sheet.over .li small:has(.cnt){display:inline;margin-right:6px}
 @media (max-width:480px),(max-height:510px){.sheet.over .foot{bottom:-10px;margin:6px -10px -10px;padding:8px 6px 10px}.sheet.over .foot button{font-size:15px;padding-left:10px;padding-right:10px}}
+
+/* 2.2 player cards: cash is the big number, worth sits under it, tags stay inside the card */
+.pl .plb{min-width:0;flex:1 1 auto;display:flex;flex-direction:column;gap:1px}
+.pl .nm{display:flex;align-items:center;gap:3px;max-width:none;min-width:0;overflow:hidden}
+.pl .nm .nmT{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto}
+.pl .nm .tag{flex:none;margin-left:0;font-size:9px;padding:1px 3px;line-height:1.1}
+.pl .tag.itm{position:static;background:#efe6ff;color:#4b2a85;padding:0 2px}
+.pl .tag.itm.i-shield{background:#e1eeff}.pl .tag.itm.i-shortcut{background:#e2f6ea}
+.pl .tag.sabt{background:#7a6250}
+.pl .cash{font:900 15px/1.05 'Baloo 2',Nunito,sans-serif;color:#146b43;white-space:nowrap;margin-top:0;overflow:hidden;text-overflow:ellipsis}
+.pl .cash small{font:800 10px Nunito,sans-serif;color:#5a7a66}
+.pl .cash.low,.pl .cash.low small{color:#ae1525}
+.pl .worth{font:800 10px/1.15 Nunito,sans-serif;color:#7a6654;white-space:nowrap;margin-top:0;display:flex;align-items:center;gap:3px;overflow:hidden}
+.pl .worth .cnt{margin-left:0;flex:none;font-size:9px;padding:0 3px}
+#mid.port .pl .cash{letter-spacing:-.2px}
+#mid.tight .pl .cash{font-size:13px}
+#mid.tight .pl .worth{font-size:9px}
+/* the news line sits beside its icon instead of dropping under it */
+#ticker .nt{flex:1 1 0;min-width:0}
+#mid.port #ticker .nt{white-space:normal;line-height:1.15}
+/* jackpot sign lives in the top bar, so it never covers buttons */
+#tools #potSign{background:#7a0010;color:#ffe27a;position:static;transform:none;bottom:auto;left:auto;min-height:32px;min-width:0;padding:0 8px;gap:4px;border-radius:10px;box-shadow:0 2px 0 #0002;border-width:2px;font:inherit}
+#tools #potSign small{font-size:10px}
+#tools #potSign b{font-size:14px;line-height:1}
+#mid.tight #tools #potSign{min-height:28px;padding:0 6px}
+#mid.tight #tools #potSign small{display:none}
+#mid.port #tools{flex-wrap:nowrap}
+.pl .worth .wv{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.pl .nm .ic{flex:none;font:800 10px/1 Nunito,sans-serif;color:#5a4636;letter-spacing:-.3px}
+.pl .ic.sab{flex:none;font:800 9.5px/1 Nunito,sans-serif;color:#5a4636;margin-left:auto;padding-left:3px}
+.pl .worth .tag{flex:none;margin-left:0;font:800 9px/1.15 Nunito,sans-serif;padding:0 3px;border-radius:5px}
+#tools #potSign .pi{display:none;width:16px;height:16px;flex:none}#tools #potSign .pi svg{width:100%;height:100%;display:block}
+#mid.port #tools #potSign small{display:none}#mid.port #tools #potSign .pi{display:block}
+#mid.port #round{padding:7px 8px}
+
+/* 2.2: older phone rules squeezed names to 54px and made worth as big as cash; the card's own rules win now */
+#mid.port .pl .nm,#mid.tight .pl .nm,#mid:not(.port) .pl .nm{max-width:none}
+#mid.port .pl .worth,#mid:not(.port) .pl .worth{font-size:10px;letter-spacing:0}
+#mid.tight .pl .worth{font-size:9px}
 </style>
 </head>
 <body>

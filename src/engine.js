@@ -447,7 +447,7 @@ var Huat = (() => {
   //   bank's own number is closest the pool rolls over, like Toto. The bank only adds $200k to start each pool.
   const SPIN_BETS = [200, 400, 800], SPIN_MAX = 3, POT_START = 1500, POT_CAP = 4000, BIG_MAX = 1, BIG_LIMIT = 2000;
   const REELS = ['eight', 'durian', 'angbao', 'orange', 'kopi'];
-  const SPIN_PAYS = [{ sym: 1, x: 3, odds: 0.04 }, { sym: 2, x: 2, odds: 0.08 }, { sym: 3, x: 1.5, odds: 0.16 }];
+  const SPIN_PAYS = [{ sym: 1, x: 4, odds: 0.04 }, { sym: 2, x: 2, odds: 0.10 }, { sym: 3, x: 1.5, odds: 0.24 }];
   const KOPI_ODDS = 0.08; // three kopi: a free Pick 1 of 2 roll
   const POT_FEED = 0.3; // share of a losing bet that goes into the pot
   const potShare = (bet) => bet / SPIN_BETS[SPIN_BETS.length - 1]; // $800k takes the whole pot, $400k half
@@ -457,7 +457,7 @@ var Huat = (() => {
     const live = s.players.filter((o) => !o.out).map((o) => o.id);
     if (live.length < 2) return 1;
     const order = live.slice().sort((a, b) => netWorth(s, b) - netWorth(s, a));
-    return p === order[0] ? 0.7 : p === order[order.length - 1] ? 1.4 : 1;
+    return p === order[0] ? 0.8 : p === order[order.length - 1] ? 1.25 : 1;
   }
   const newMark = (s) => { const from = Math.max(s.luck.pot, POT_START); return from >= POT_CAP ? POT_CAP : r10(from + rng(s) * (POT_CAP - from)); };
   function feedPot(s, amt) { const L = s.luck; if (!L) return 0; const before = L.pot; L.pot = Math.min(POT_CAP, r10(L.pot + amt)); return L.pot - before; }
@@ -919,8 +919,8 @@ var Huat = (() => {
       const o = s.own[q.i];
       if (o < 0) { s.phase = 'buy'; ev.push({ t: 'offer', p, i: q.i }); return; }
       if (o === p) return;
-      if (s.mort[q.i]) { ev.push({ t: 'log', text: q.name + ' is mortgaged. No rent.' }); return; }
-      if (s.cb === s.round) { ev.push({ t: 'log', text: 'Circuit breaker: no rent this round. Phew!' }); return; }
+      if (s.mort[q.i]) { ev.push({ t: 'log', text: q.name + ' is mortgaged. No rent.', noRent: q.i }); return; }
+      if (s.cb === s.round) { ev.push({ t: 'log', text: 'Circuit breaker: no rent this round. Phew!', noRent: q.i }); return; }
       if (s.players[o].rentOff >= s.round) { ev.push({ t: 'rentOff', p, to: o, i: q.i, text: possessive(s.players[o].name) + ' tenants complained to the MP. No rent here this round!' }); return; }
       const rent = rentDue(s, p, q.i, s.dice[0] + s.dice[1], mult);
       if (pl.item === 'shield' && rent > 0) {
@@ -1637,6 +1637,30 @@ var Huat = (() => {
     s.phase = 'deal';
     return [{ t: 'proposal', o: s.proposal }];
   }
+  // A bot offered you a deal: ask it for more cash, once. It pays what the deal is worth to it,
+  // meets you partway, or holds its price.
+  const COUNTER_ASKS = [200, 500, 1000];
+  function counterProposal(s, extra) {
+    const o = s.proposal;
+    if (s.phase !== 'deal' || !o || s.players[o.from].kind !== 'bot' || o.countered) return [];
+    extra = Math.max(50, Math.round((+extra || 0) / 50) * 50);
+    const b = o.from;
+    // The most the bot will pay: a premium over what the place is worth to it (more for a chill bot).
+    let top = o.cashGet;
+    o.get.forEach((i) => (top += sqValue(s, b, i, true) * (s.botStyle === 'chill' ? 1.5 : 1.35)));
+    o.give.forEach((i) => (top -= sqValue(s, b, i, false)));
+    const room = Math.max(0, top - o.cashGive), cash = Math.max(0, s.players[b].cash - o.cashGive - reserve(s, b));
+    const r50 = (x) => Math.floor(x / 50) * 50;
+    let add = extra <= room * 0.6 && extra <= cash ? extra : r50(Math.min(room, cash, extra / 2));
+    if (add < 50) add = 0;
+    o.countered = true;
+    const name = s.players[b].name;
+    if (add >= extra) o.reply = 'Wah, you drive a hard bargain. Ok, ' + fmt(add) + ' more. Deal?';
+    else if (add) o.reply = 'Cannot lah. Meet you partway: ' + fmt(add) + ' more, final.';
+    else o.reply = 'Already my best price leh. Take it or leave it.';
+    o.cashGive += add;
+    return [{ t: 'counter', p: b, to: o.to, ask: extra, add, text: name + ': "' + o.reply + '"' }];
+  }
   function answerProposal(s, yes) {
     const ev = [];
     if (s.phase !== 'deal' || !s.proposal) return ev;
@@ -1664,7 +1688,7 @@ var Huat = (() => {
     SQ, N, GROUPS, NEWS_ROUNDS, tenants, stallChoice, GRAB, WAIT_PAY, coeBid, coeBidder, COE_MAX, COE_STEP, COE_PRIZE, COE_EVERY, POWERS, pw, priceFor, bailFor, aucBid, aucBidder, AUC_STEP, timeLeft, gamble, wild, SABS, SAB_MAX, giveSab, useSab, canSab, rollTwo, chooseRoll, destCost, destOf, haggle, withExtra, GROUP_SQ, MRT_COLORS, ANG, KOPI, NEWS, TEKONG, HAWKER, GOTEKONG, ANG_POOL, pickAng, ITEMS, useItem, giveItem, behind, finalRound, PAYDAY, START_CASH, BAIL, LEVEL_NAMES, MRT_RENT,
     SPIN_BETS, SPIN_PAYS, KOPI_ODDS, REELS, BIG_MAX, BIG_LIMIT, SPIN_MAX, POT_START, POT_CAP, POT_FEED, potShare, kindness, canSpin, spin, goBig, FOUR_PRICE, FOUR_EVERY, FOUR_SEED, fourPool, fourOff, fourLeft, canFour, buyFour,
     dangers, rentDue, rentPain, bestMoments, completesFor, finalLen, lastRound, ODDS, HUAT_MULT, luckOpen,
-    newGame, propose, answerProposal, roll, buy, decline, endTurn, build, sell, mortgage, unmortgage, jailPay, jailCard, payDebt, giveUp, autoRaise,
+    newGame, propose, answerProposal, counterProposal, COUNTER_ASKS, roll, buy, decline, endTurn, build, sell, mortgage, unmortgage, jailPay, jailCard, payDebt, giveUp, autoRaise,
     applyTrade, tradeValid, botJudge, botStep, rentFor, canBuild, canSell, canMortgage, canUnmortgage, mortValue, unmortCost,
     setPlan, buildSet, landingRent, deedRent, income, lease, say, netWorth, liquidValue, groupOwned, fmt, BUYABLE, alive, finish,
   };

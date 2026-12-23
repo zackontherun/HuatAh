@@ -2500,6 +2500,30 @@ var Huat = (() => {
     s.phase = 'deal';
     return [{ t: 'proposal', o: s.proposal }];
   }
+  // A bot offered you a deal: ask it for more cash, once. It pays what the deal is worth to it,
+  // meets you partway, or holds its price.
+  const COUNTER_ASKS = [200, 500, 1000];
+  function counterProposal(s, extra) {
+    const o = s.proposal;
+    if (s.phase !== 'deal' || !o || s.players[o.from].kind !== 'bot' || o.countered) return [];
+    extra = Math.max(50, Math.round((+extra || 0) / 50) * 50);
+    const b = o.from;
+    // The most the bot will pay: a premium over what the place is worth to it (more for a chill bot).
+    let top = o.cashGet;
+    o.get.forEach((i) => (top += sqValue(s, b, i, true) * (s.botStyle === 'chill' ? 1.5 : 1.35)));
+    o.give.forEach((i) => (top -= sqValue(s, b, i, false)));
+    const room = Math.max(0, top - o.cashGive), cash = Math.max(0, s.players[b].cash - o.cashGive - reserve(s, b));
+    const r50 = (x) => Math.floor(x / 50) * 50;
+    let add = extra <= room * 0.6 && extra <= cash ? extra : r50(Math.min(room, cash, extra / 2));
+    if (add < 50) add = 0;
+    o.countered = true;
+    const name = s.players[b].name;
+    if (add >= extra) o.reply = 'Wah, you drive a hard bargain. Ok, ' + fmt(add) + ' more. Deal?';
+    else if (add) o.reply = 'Cannot lah. Meet you partway: ' + fmt(add) + ' more, final.';
+    else o.reply = 'Already my best price leh. Take it or leave it.';
+    o.cashGive += add;
+    return [{ t: 'counter', p: b, to: o.to, ask: extra, add, text: name + ': "' + o.reply + '"' }];
+  }
   function answerProposal(s, yes) {
     const ev = [];
     if (s.phase !== 'deal' || !s.proposal) return ev;
@@ -2527,7 +2551,7 @@ var Huat = (() => {
     SQ, N, GROUPS, NEWS_ROUNDS, tenants, stallChoice, GRAB, WAIT_PAY, coeBid, coeBidder, COE_MAX, COE_STEP, COE_PRIZE, COE_EVERY, POWERS, pw, priceFor, bailFor, aucBid, aucBidder, AUC_STEP, timeLeft, gamble, wild, SABS, SAB_MAX, giveSab, useSab, canSab, rollTwo, chooseRoll, destCost, destOf, haggle, withExtra, GROUP_SQ, MRT_COLORS, ANG, KOPI, NEWS, TEKONG, HAWKER, GOTEKONG, ANG_POOL, pickAng, ITEMS, useItem, giveItem, behind, finalRound, PAYDAY, START_CASH, BAIL, LEVEL_NAMES, MRT_RENT,
     SPIN_BETS, SPIN_PAYS, KOPI_ODDS, REELS, BIG_MAX, BIG_LIMIT, SPIN_MAX, POT_START, POT_CAP, POT_FEED, potShare, kindness, canSpin, spin, goBig, FOUR_PRICE, FOUR_EVERY, FOUR_SEED, fourPool, fourOff, fourLeft, canFour, buyFour,
     dangers, rentDue, rentPain, bestMoments, completesFor, finalLen, lastRound, ODDS, HUAT_MULT, luckOpen,
-    newGame, propose, answerProposal, roll, buy, decline, endTurn, build, sell, mortgage, unmortgage, jailPay, jailCard, payDebt, giveUp, autoRaise,
+    newGame, propose, answerProposal, counterProposal, COUNTER_ASKS, roll, buy, decline, endTurn, build, sell, mortgage, unmortgage, jailPay, jailCard, payDebt, giveUp, autoRaise,
     applyTrade, tradeValid, botJudge, botStep, rentFor, canBuild, canSell, canMortgage, canUnmortgage, mortValue, unmortCost,
     setPlan, buildSet, landingRent, deedRent, income, lease, say, netWorth, liquidValue, groupOwned, fmt, BUYABLE, alive, finish,
   };
@@ -2736,16 +2760,22 @@ const Snd = (() => {
   }
   function wake() { if (ctx && ctx.state !== 'running' && ctx.state !== 'closed') { tried = tried || Date.now(); const c = ctx; c.resume().then(() => { if (c.state === 'running') tried = 0; }).catch(() => {}); } }
   function unlock() {
-    if (ctx && (ctx.state === 'closed' || (ctx.state !== 'running' && tried && Date.now() - tried > 1000))) {
+    if (ctx && (stale || ctx.state === 'closed' || (ctx.state !== 'running' && tried && Date.now() - tried > 1000))) {
       try { ctx.close(); } catch (e) { /* ignore */ }
       ctx = null; out = null; wet = null;
     }
+    stale = false;
     if (!ctx && !make()) return;
     if (ctx.state !== 'running') wake(); else tried = 0;
     try { const b = ctx.createBuffer(1, 1, 22050), s = ctx.createBufferSource(); s.buffer = b; s.connect(ctx.destination); s.start(0); } catch (e) { /* ignore */ }
   }
   ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'].forEach((t) => addEventListener(t, unlock, { passive: true }));
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
+  // iOS can bring the page back with the engine claiming to run while playing nothing, so a
+  // trip away (app switch, lock, another tab) marks it stale and the first tap back builds a new one.
+  let stale = false;
+  const away = () => { stale = true; try { if (ctx && ctx.state === 'running') ctx.suspend(); } catch (e) { /* ignore */ } };
+  document.addEventListener('visibilitychange', () => { if (document.hidden) away(); else wake(); });
+  addEventListener('pagehide', away); document.addEventListener('freeze', away);
   addEventListener('pageshow', wake); addEventListener('focus', wake);
   const ok = () => prefs.sound && ctx && ctx.state === 'running' && out;
   const send = (node, rv = 1) => { node.connect(out); if (rv) { const g = ctx.createGain(); g.gain.value = rv; node.connect(g).connect(wet); } };
@@ -3248,10 +3278,18 @@ function spotlight(k) {
   spotT = setTimeout(off, 5000);
 }
 document.addEventListener('click', (ev) => { const pl = ev.target.closest && ev.target.closest('.pl'); if (pl && S) { spotlight(+pl.id.slice(2)); } });
+// The spin class used to stay on, so every later redraw of the dice restarted the spin and the
+// dice seemed to roll again. Now a redraw with the same faces leaves them alone, and the class
+// comes off once the spin is done.
+let diceKey = '', diceT = 0;
 function setDice(d, anim) {
   const el = $('#dice'); if (!el) return;
-  el.innerHTML = d[0] ? Art.die(d[0]) + Art.die(d[1]) : '';
-  if (anim) { el.classList.remove('roll'); void el.offsetWidth; el.classList.add('roll'); }
+  const key = d && d[0] ? d[0] + '-' + d[1] : '';
+  if (!anim && key === diceKey && el.childElementCount === (key ? 2 : 0)) return;
+  if (!anim) el.classList.remove('roll');
+  el.innerHTML = key ? Art.die(d[0]) + Art.die(d[1]) : '';
+  diceKey = key;
+  if (anim) { clearTimeout(diceT); el.classList.remove('roll'); void el.offsetWidth; el.classList.add('roll'); diceT = setTimeout(() => el.classList.remove('roll'), 750); }
 }
 function msg(t) { const m = $('#msg .tx'); if (m) m.textContent = t; }
 function renderRace() {
@@ -3645,6 +3683,7 @@ async function play(ev) {
         else { banner(e.name + '!', e.text, 'good'); face(e.p, '🥹'); }
         await Wread(1900, 2800); renderPlayers(); break;
       }
+      case 'counter': msg(e.text); feed(e.text, e.p); face(e.p, e.add >= e.ask ? '😩' : e.add ? '🤔' : '😤'); if (e.add) Snd.coins(); else Snd.bad(); await W(700); break;
       case 'rentOff': feed(e.text, e.p); pulse(e.i); floatAt(e.i, 'Complained!', '#2f7de1'); face(e.p, '😅'); face(e.to, '😤'); msg(e.text); await W(1100); break;
       case 'debt': msg(H.say(S.players[e.p].name, 'owe') + ' ' + fmt(e.amt) + ' and must raise cash.'); if (isHuman(e.p)) tip('debt', 'Not enough cash? Tap Raise cash to sell storeys or mortgage places.'); break;
       case 'turn': hl(-1); placeAll(); renderSpot(e.p); msg(possessive(S.players[e.p].name) + ' turn'); await W(300); break;
@@ -3999,7 +4038,8 @@ function proposalSheet() {
   const getsLine = o.give.length ? `<p>You get <b>${names(o.give)}</b>${o.cashGive ? ' and <b>' + fmt(o.cashGive) + '</b>' : ''}.</p>` : `<p>You get <b>${fmt(o.cashGive)}</b> cash.</p>`;
   const lines = ['Bro, I need this one to complete my set. Help lah!', 'Eh, you sell me this, I treat you kopi.', 'Swee deal for you. Confirm plus chop.', 'Sell to me lah, you keep it also no use.'];
   soft(true); modalOpt({ need: 'Tap See the offer' });
-  openModal(`<div class="sheet" style="max-width:440px"><div class="row" style="margin:0"><div style="width:44px;height:44px">${Art.token(from.token)}</div><h2 style="margin:0">${esc(from.name)} wants a deal</h2></div><div class="reply">"${lines[(S.turns + o.get[0]) % lines.length]}"</div>${humans() > 1 ? '<p>' + esc(me.name) + ', this offer is for you.</p>' : ''}<p>They want <b>${names(o.get)}</b> <small>(list price ${fmt(o.get.reduce((v, i) => v + H.SQ[i].price, 0))})</small>.</p>${getsLine}${dealNotes(o, o.to)}<div class="row"><button class="big" id="y">Deal</button><button class="alt" id="n">No thanks</button></div></div>`, (m) => {
+  openModal(`<div class="sheet" style="max-width:440px"><div class="row" style="margin:0"><div style="width:44px;height:44px">${Art.token(from.token)}</div><h2 style="margin:0">${esc(from.name)} wants a deal</h2></div><div class="reply">"${esc(o.reply || lines[(S.turns + o.get[0]) % lines.length])}"</div>${humans() > 1 ? '<p>' + esc(me.name) + ', this offer is for you.</p>' : ''}<p>They want <b>${names(o.get)}</b> <small>(list price ${fmt(o.get.reduce((v, i) => v + H.SQ[i].price, 0))})</small>.</p>${getsLine}${dealNotes(o, o.to)}${o.countered ? '' : `<p class="haggleAsk"><b>Want more?</b> Ask ${esc(from.name)} to add cash. You get one try.</p><div class="haggle">${H.COUNTER_ASKS.map((x) => `<button data-x="${x}">Ask ${fmt(x)} more</button>`).join('')}</div>`}<div class="row"><button class="big" id="y">Deal</button><button class="alt" id="n">No thanks</button></div></div>`, (m) => {
+    m.querySelectorAll('[data-x]').forEach((b) => b.onclick = () => { closeModal(); act(H.counterProposal, +b.dataset.x); });
     $('#y', m).onclick = () => { closeModal(); act(H.answerProposal, true); };
     $('#n', m).onclick = () => { closeModal(); act(H.answerProposal, false); };
   });
@@ -4543,7 +4583,7 @@ function dailyResult() {
 
 // Anonymous play counts (GoatCounter, no cookies, no names). Only on the GitHub site.
 const STATS_ON = /(^|\.)github\.io$/.test(location.hostname) && !/[?&]nostats=1/.test(location.search);
-const APP_VER = '2.1.0';
+const APP_VER = '2.2.0';
 if (STATS_ON) {
   const g = document.createElement('script');
   g.async = true; g.src = 'https://gc.zgo.at/count.js';
@@ -4555,24 +4595,27 @@ function track(name, title) {
 }
 // Anonymous crash reports: a short, cleaned error message and the game phase. No names, no typed text.
 const crashSeen = new Set();
-function reportCrash(msg, line) {
+function reportCrash(msg, line, stack) {
   try {
     if (!STATS_ON || crashSeen.size >= 3) return;
+    // Where it broke: the first function name in the stack, so the log points at the code.
+    const fn = (String(stack || '').split('\n').map((l) => (l.match(/^\s*(?:at\s+)?([A-Za-z_$][\w$.]*)\s*[@(]/) || [])[1]).find((x) => x && !/^(Error|Object|Array|eval)$/.test(x))) || '';
+    if (fn) msg = String(msg || 'unknown') + ' in ' + fn;
     const clean = String(msg || 'unknown').replace(/(["'`]).*?\1/g, '…').replace(/[^A-Za-z0-9 .:()_-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 70);
     const key = clean + '@' + (line || 0);
     if (crashSeen.has(key)) return;
     crashSeen.add(key);
     const phase = (typeof S !== 'undefined' && S && S.phase) || 'menu';
     const slug = clean.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40);
-    track('err-' + slug, 'Error (' + phase + ', line ' + (line || '?') + '): ' + clean);
+    track('err-' + slug, 'Error v' + APP_VER + ' (' + phase + ', line ' + (line || '?') + '): ' + clean);
   } catch (e) { /* never break the game */ }
 }
 // If something breaks mid-turn, unfreeze the game so nobody is left stuck.
 function recoverAfterCrash() {
   setTimeout(() => { try { if (S && busy && S.phase !== 'over') { busy = false; next(); } } catch (e) { /* ignore */ } }, 600);
 }
-window.addEventListener('error', (e) => { reportCrash(e.message, e.lineno); recoverAfterCrash(); });
-window.addEventListener('unhandledrejection', (e) => { reportCrash(e.reason && (e.reason.message || e.reason), 0); recoverAfterCrash(); });
+window.addEventListener('error', (e) => { reportCrash(e.message, e.lineno, e.error && e.error.stack); recoverAfterCrash(); });
+window.addEventListener('unhandledrejection', (e) => { reportCrash(e.reason && (e.reason.message || e.reason), 0, e.reason && e.reason.stack); recoverAfterCrash(); });
 function gameKind(cfg) {
   const humans = cfg.players.filter((p) => p.kind === 'human').length;
   if (cfg.daily) return 'daily';
@@ -5008,7 +5051,7 @@ async function fourShow(e) {
 // Phones connect directly (WebRTC) using the free public PeerJS service to find each other.
 const ROOM_ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ';
 const MAX_SEATS = 4;
-const CMD_OK = new Set(['stallChoice', 'coeBid', 'roll', 'jailPay', 'jailCard', 'useItem', 'rollTwo', 'rollAgain', 'itemAgain', 'endTurn', 'buy', 'decline', 'pickAng', 'payDebt', 'giveUp', 'answerProposal', 'applyTrade', 'propose', 'gamble', 'aucBid', 'chooseRoll', 'useSab', 'spin', 'goBig', 'buyFour']);
+const CMD_OK = new Set(['stallChoice', 'coeBid', 'roll', 'jailPay', 'jailCard', 'useItem', 'rollTwo', 'rollAgain', 'itemAgain', 'endTurn', 'buy', 'decline', 'pickAng', 'payDebt', 'giveUp', 'answerProposal', 'counterProposal', 'applyTrade', 'propose', 'gamble', 'aucBid', 'chooseRoll', 'useSab', 'spin', 'goBig', 'buyFour']);
 function cmdName(fn) {
   for (const k in CMD_X) if (CMD_X[k] === fn) return k;
   for (const k in H) if (H[k] === fn) return k;

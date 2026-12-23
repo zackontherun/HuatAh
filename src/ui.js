@@ -63,16 +63,22 @@ const Snd = (() => {
   }
   function wake() { if (ctx && ctx.state !== 'running' && ctx.state !== 'closed') { tried = tried || Date.now(); const c = ctx; c.resume().then(() => { if (c.state === 'running') tried = 0; }).catch(() => {}); } }
   function unlock() {
-    if (ctx && (ctx.state === 'closed' || (ctx.state !== 'running' && tried && Date.now() - tried > 1000))) {
+    if (ctx && (stale || ctx.state === 'closed' || (ctx.state !== 'running' && tried && Date.now() - tried > 1000))) {
       try { ctx.close(); } catch (e) { /* ignore */ }
       ctx = null; out = null; wet = null;
     }
+    stale = false;
     if (!ctx && !make()) return;
     if (ctx.state !== 'running') wake(); else tried = 0;
     try { const b = ctx.createBuffer(1, 1, 22050), s = ctx.createBufferSource(); s.buffer = b; s.connect(ctx.destination); s.start(0); } catch (e) { /* ignore */ }
   }
   ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'].forEach((t) => addEventListener(t, unlock, { passive: true }));
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
+  // iOS can bring the page back with the engine claiming to run while playing nothing, so a
+  // trip away (app switch, lock, another tab) marks it stale and the first tap back builds a new one.
+  let stale = false;
+  const away = () => { stale = true; try { if (ctx && ctx.state === 'running') ctx.suspend(); } catch (e) { /* ignore */ } };
+  document.addEventListener('visibilitychange', () => { if (document.hidden) away(); else wake(); });
+  addEventListener('pagehide', away); document.addEventListener('freeze', away);
   addEventListener('pageshow', wake); addEventListener('focus', wake);
   const ok = () => prefs.sound && ctx && ctx.state === 'running' && out;
   const send = (node, rv = 1) => { node.connect(out); if (rv) { const g = ctx.createGain(); g.gain.value = rv; node.connect(g).connect(wet); } };
@@ -279,8 +285,8 @@ function buildBoard() {
   const mw = (C - 2) * cw - GAP, mh = (R - 2) * ch - GAP;
   const tight = L.land && (mh < 230 || mw < 620);
   const wideFeed = L.land && !tight && mw >= 620 && mh >= 300;
-  h += `<div id="mid" class="${L.land ? '' : 'port'}${tight ? ' tight' : ''}${wideFeed ? ' wide' : ''}" style="left:${cw + GAP / 2}px;top:${ch + GAP / 2}px;width:${mw}px;height:${mh}px"><div id="city"></div><button id="potSign" aria-label="Jackpot and 4D"><small>Jackpot</small><b></b></button><div id="title">Huat Ah!</div>
-    <div id="hudTop"><div id="players"></div><div id="tools"><span id="round"></span><button id="bSpeed" aria-label="Game speed">${prefs.speed}x</button><button id="bMenu" aria-label="Menu">${Art.svg(MENU_IC, '0 0 24 24')}</button></div></div>
+  h += `<div id="mid" class="${L.land ? '' : 'port'}${tight ? ' tight' : ''}${wideFeed ? ' wide' : ''}" style="left:${cw + GAP / 2}px;top:${ch + GAP / 2}px;width:${mw}px;height:${mh}px"><div id="city"></div><div id="title">Huat Ah!</div>
+    <div id="hudTop"><div id="players"></div><div id="tools"><span id="round"></span><button id="potSign" aria-label="Jackpot and 4D"><i class="pi">${Art.svg(IC_SLOT, '0 0 24 24')}</i><small>Jackpot</small><b></b></button><button id="bSpeed" aria-label="Game speed">${prefs.speed}x</button><button id="bMenu" aria-label="Menu">${Art.svg(MENU_IC, '0 0 24 24')}</button></div></div>
     <div id="ticker"></div><div id="race"></div><div id="spot"></div>
     <div id="hudMain"><div id="dice"></div><div id="center"><div id="msg"><span class="who"></span><span class="tx"></span></div><div id="acts"></div></div></div>
     <div id="feed"></div></div>`;
@@ -530,6 +536,7 @@ function renderSpot(k = S ? S.turn : 0) {
   el.onclick = () => { if (!$('#modal').classList.contains('show')) showSquare(i); };
 }
 const ITEM_SHORT = { shortcut: 'Shortcut', shield: 'Shield', taxman: 'Taxman' };
+const ITEM_ICON = { shortcut: '⚡', shield: '🛡️', taxman: '🧾' };
 function ranks() {
   const alive = S.players.filter((p) => !p.out).map((p) => ({ k: p.id, v: H.netWorth(S, p.id) })).sort((a, b) => b.v - a.v);
   const r = {}; alive.forEach((x, n) => { r[x.k] = n; }); return r;
@@ -538,10 +545,22 @@ function renderPlayers() {
   const el = $('#players'); if (!el) return;
   const final = H.finalRound(S);
   const round = $('#round');
-  round.textContent = H.lastRound(S) ? 'Final · 2× rent' : 'Round ' + (S.maxRounds ? Math.min(S.round, S.maxRounds) + '/' + S.maxRounds : S.round) + (final ? ' · 2×' : '');
+  round.textContent = H.lastRound(S) ? 'Final · ' + H.HUAT_MULT + '× rent' : 'Round ' + (S.maxRounds ? Math.min(S.round, S.maxRounds) + '/' + S.maxRounds : S.round) + (final ? ' · ' + H.HUAT_MULT + '×' : '');
   round.classList.toggle('final', final);
   const rk = ranks(), ORD = ['1st', '2nd', '3rd', '4th'];
-  el.innerHTML = S.players.map((p, k) => `<div class="pl${k === S.turn && S.phase !== 'over' ? ' on' : ''}${k === spotK ? ' pick' : ''}${p.out ? ' out' : ''}" id="pl${k}" style="--pc:${p.color}"><div class="tk">${Art.token(p.token)}${p.out ? '' : `<span class="rk r${rk[k]}">${ORD[rk[k]]}</span>`}</div><div><div class="nm">${esc(p.name)}${p.jail ? '<span class="tag jail">Tekong</span>' : ''}</div><div class="cash${!p.out && disp.cash[k] < 500 ? ' low' : ''}">${p.out ? 'Bankrupt' : 'Worth ' + fmt(H.netWorth(S, k) - p.cash + (disp.cash[k] ?? p.cash)) + (!p.out && (disp.cash[k] ?? p.cash) < 1000 ? ' · cash ' + fmt(disp.cash[k] ?? p.cash) : '')}${p.out ? '' : `<span class="cnt">${Art.svg(IC_HOUSE, '0 0 24 24')}${S.own.filter((o) => o === k).length}</span>`}${p.item && !p.out ? `<span class="tag itm i-${p.item}">${ITEM_SHORT[p.item]}</span>` : ''}${!p.out && p.sabs && p.sabs.length ? `<span class="tag sabt" title="Sabotage cards">${p.sabs.length}✋</span>` : ''}${!p.out && p.rentOff >= S.round ? '<span class="tag off">No rent</span>' : ''}${!p.out && p.stall ? '<span class="tag off">MRT down</span>' : ''}</div></div></div>`).join('');
+  el.innerHTML = S.players.map((p, k) => {
+    const cash = disp.cash[k] ?? p.cash, worth = H.netWorth(S, k) - p.cash + cash;
+    // Small icons after the name keep the card the same size whatever is going on. Tap a card for the words.
+    const tags = p.out ? '' : (p.jail ? '<span class="ic" title="In Tekong">🪖</span>' : '')
+      + (p.rentOff >= S.round ? '<span class="ic" title="No rent this round">🚫</span>' : '') + (p.stall ? '<span class="ic" title="MRT breakdown">🚇</span>' : '')
+      + (p.item ? `<span class="ic" title="${ITEM_SHORT[p.item]}">${ITEM_ICON[p.item]}</span>` : '')
+;
+    const sab = p.out || !(p.sabs && p.sabs.length) ? '' : `<span class="ic sab" title="Sabotage cards">✋${p.sabs.length}</span>`;
+    const w1 = worth >= 10000 ? '$' + (worth / 1000).toFixed(1) + 'M' : fmt(worth);
+    return `<div class="pl${k === S.turn && S.phase !== 'over' ? ' on' : ''}${k === spotK ? ' pick' : ''}${p.out ? ' out' : ''}" id="pl${k}" style="--pc:${p.color}"><div class="tk">${Art.token(p.token)}${p.out ? '' : `<span class="rk r${rk[k]}">${ORD[rk[k]]}</span>`}</div><div class="plb"><div class="nm"><span class="nmT">${esc(p.name)}</span>${tags}</div>`
+      + (p.out ? '<div class="cash">Bankrupt</div>' : `<div class="cash${cash < 500 ? ' low' : ''}">${fmt(cash)}<small> cash</small></div><div class="worth"><span class="wv">Worth ${w1}</span>${sab}</div>`)
+      + '</div></div>';
+  }).join('');
   const who = $('#msg .who');
   if (who && S.players[S.turn]) who.innerHTML = Art.token(S.players[S.turn].token);
   renderRace();
@@ -562,10 +581,18 @@ function spotlight(k) {
   spotT = setTimeout(off, 5000);
 }
 document.addEventListener('click', (ev) => { const pl = ev.target.closest && ev.target.closest('.pl'); if (pl && S) { spotlight(+pl.id.slice(2)); } });
+// The spin class used to stay on, so every later redraw of the dice restarted the spin and the
+// dice seemed to roll again. Now a redraw with the same faces leaves them alone, and the class
+// comes off once the spin is done.
+let diceKey = '', diceT = 0;
 function setDice(d, anim) {
   const el = $('#dice'); if (!el) return;
-  el.innerHTML = d[0] ? Art.die(d[0]) + Art.die(d[1]) : '';
-  if (anim) { el.classList.remove('roll'); void el.offsetWidth; el.classList.add('roll'); }
+  const key = d && d[0] ? d[0] + '-' + d[1] : '';
+  if (!anim && key === diceKey && el.childElementCount === (key ? 2 : 0)) return;
+  if (!anim) el.classList.remove('roll');
+  el.innerHTML = key ? Art.die(d[0]) + Art.die(d[1]) : '';
+  diceKey = key;
+  if (anim) { clearTimeout(diceT); el.classList.remove('roll'); void el.offsetWidth; el.classList.add('roll'); diceT = setTimeout(() => el.classList.remove('roll'), 750); }
 }
 function msg(t) { const m = $('#msg .tx'); if (m) m.textContent = t; }
 function renderRace() {
@@ -890,7 +917,7 @@ async function play(ev) {
         await W(1900); break;
       }
       case 'card': Snd.card(); if (isHuman(e.p)) tip('card', 'Ang Bao cards are mostly good luck. Kopi Talk can go either way.'); feed((e.deck === 'ang' ? 'Ang Bao: ' : 'Kopi Talk: ') + e.text, e.p); await showCard(e); break;
-      case 'rent': lastRent = e; if (e.pain || (STAGE && STAGE.risk.hit)) await bigRent(e); if (isHuman(e.p)) tip('rent', 'Someone owns this place, so you pay them rent. Buy your own places to collect rent too.'); else if (isHuman(e.to)) tip('collect', 'Ka-ching! Others pay you whenever they land on your places.'); if (!isHuman(e.to)) botSay(e.to, 'gotRent'); else botSay(e.p, 'paidRent'); feed('Paid ' + fmt(e.amt) + ' rent to ' + S.players[e.to].name + ' at ' + H.SQ[e.i].name, e.p); face(e.p, e.amt >= 1500 ? '😭' : '😬'); face(e.to, '🤑'); msg(H.say(S.players[e.p].name, 'pay') + ' ' + fmt(e.amt) + ' rent to ' + S.players[e.to].name); pulse(e.i); floatAt(e.i, 'Rent ' + fmt(e.amt), '#c8102e'); { const c = $('#c' + e.i); if (c && c.classList.contains('boss')) { const r = c.getBoundingClientRect(); FX.burst(r.left + r.width / 2, r.top + r.height / 2, 26, 'coin'); Snd.coins(); } } break;
+      case 'rent': lastRent = e; if (e.pain || (STAGE && STAGE.risk.hit)) await bigRent(e); if (isHuman(e.p)) tip('rent', 'Someone owns this place, so you pay them rent. Buy your own places to collect rent too.'); else if (isHuman(e.to)) tip('collect', 'Ka-ching! Others pay you whenever they land on your places.'); if (!isHuman(e.to)) botSay(e.to, 'gotRent'); else botSay(e.p, 'paidRent'); feed('Paid ' + fmt(e.amt) + ' rent to ' + S.players[e.to].name + ' at ' + H.SQ[e.i].name, e.p); face(e.p, e.amt >= 1500 ? '😭' : '😬'); face(e.to, '🤑'); msg(H.say(S.players[e.p].name, 'pay') + ' ' + fmt(e.amt) + ' rent to ' + S.players[e.to].name); pulse(e.i); floatAt(e.i, 'Rent ' + fmt(e.amt), '#c8102e'); { const c = $('#c' + e.i); if (c && c.classList.contains('boss')) { const r = c.getBoundingClientRect(); FX.burst(r.left + r.width / 2, r.top + r.height / 2, 26, 'coin'); Snd.coins(); } } if (isHuman(e.p) || isHuman(e.to)) await W(1100); break;
       case 'bought': {
         const q = H.SQ[e.i];
         feed('Bought ' + q.name + ' for ' + fmt(q.price), e.p); Snd.stamp(); renderCells(); pulse(e.i); stampAt(e.i, 'SOLD', S.players[e.p].color); msg(S.players[e.p].name + ' bought ' + q.name + '!'); botSay(e.p, 'buy'); face(e.p, '😎');
@@ -920,7 +947,7 @@ async function play(ev) {
         feed(line, e.o.from); renderCells(); [...e.o.give, ...e.o.get].forEach(pulse); msg(line + '.'); Snd.good(); await Wread(1100, 900); break;
       }
       case 'bankrupt': feed('Went bankrupt', e.p); botSay(e.p, 'broke', true); face(e.p, '💀'); S.players.forEach((o, j) => { if (j !== e.p && !o.out) face(j, '🤣'); }); renderPlayers(); placeAll(); renderCells(); break;
-      case 'log': msg(e.text); feed(e.text); await W(500); break;
+      case 'log': msg(e.text); feed(e.text); if (e.noRent != null) { pulse(e.noRent); floatAt(e.noRent, 'No rent', '#2f7de1'); await W(1100); } else await W(500); break;
       case 'auction': feed('Passed on ' + H.SQ[e.i].name + ', so it goes to auction', e.p); Snd.news(); hl(e.i); pulse(e.i); banner('Auction!', H.SQ[e.i].name + ' goes to the highest bidder', 'good'); tip('auction', 'Auction: everyone takes turns to raise the bid or drop out. Highest bid wins the place.'); await W(1100); break;
       case 'bid': aucShow(e); floatText(e.p, 'Bid ' + fmt(e.amt), '#b7791f'); Snd.coin(); feed('Bid ' + fmt(e.amt) + ' for ' + H.SQ[e.i].name, e.p); if (!isHuman(e.p) && Math.random() < 0.3) botSay(e.p, 'buy'); await W(isHuman(e.p) ? 250 : 520); break;
       case 'aucOut': aucShow(e); if (!e.broke) floatText(e.p, 'Out', '#7a6250'); feed((e.broke ? 'Not enough cash to bid' : 'Dropped out of the auction'), e.p); await W(e.broke ? 120 : 360); break;
@@ -959,6 +986,7 @@ async function play(ev) {
         else { banner(e.name + '!', e.text, 'good'); face(e.p, '🥹'); }
         await Wread(1900, 2800); renderPlayers(); break;
       }
+      case 'counter': msg(e.text); feed(e.text, e.p); face(e.p, e.add >= e.ask ? '😩' : e.add ? '🤔' : '😤'); if (e.add) Snd.coins(); else Snd.bad(); await W(700); break;
       case 'rentOff': feed(e.text, e.p); pulse(e.i); floatAt(e.i, 'Complained!', '#2f7de1'); face(e.p, '😅'); face(e.to, '😤'); msg(e.text); await W(1100); break;
       case 'debt': msg(H.say(S.players[e.p].name, 'owe') + ' ' + fmt(e.amt) + ' and must raise cash.'); if (isHuman(e.p)) tip('debt', 'Not enough cash? Tap Raise cash to sell storeys or mortgage places.'); break;
       case 'turn': hl(-1); placeAll(); renderSpot(e.p); msg(possessive(S.players[e.p].name) + ' turn'); await W(300); break;
@@ -1177,7 +1205,7 @@ function renderTicker() {
   const n = S.news && H.NEWS[S.news.idx], r = S.rumour != null && H.NEWS[S.rumour];
   el.classList.toggle('on', !!(n || r));
   const left = n ? Math.max(1, S.news.until - S.round) : 0;
-  el.innerHTML = (n ? `<span class="tk2">${Art.svg(n.jacket ? Art.ICON.jacket() : Art.ICON.news())}</span><span>${esc(n.text.replace(/^"[^"]*" /, ''))} <i class="tkl">${left} round${left > 1 ? 's' : ''} left</i></span>` : '')
+  el.innerHTML = (n ? `<span class="tk2">${Art.svg(n.jacket ? Art.ICON.jacket() : Art.ICON.news())}</span><span class="nt">${esc(n.text.replace(/^"[^"]*" /, ''))} <i class="tkl">${left} round${left > 1 ? 's' : ''} left</i></span>` : '')
     + (r ? `<span class="rum"><b>Rumour, next round:</b> ${esc(r.head)}</span>` : '');
 }
 // Bot trash talk
@@ -1313,7 +1341,8 @@ function proposalSheet() {
   const getsLine = o.give.length ? `<p>You get <b>${names(o.give)}</b>${o.cashGive ? ' and <b>' + fmt(o.cashGive) + '</b>' : ''}.</p>` : `<p>You get <b>${fmt(o.cashGive)}</b> cash.</p>`;
   const lines = ['Bro, I need this one to complete my set. Help lah!', 'Eh, you sell me this, I treat you kopi.', 'Swee deal for you. Confirm plus chop.', 'Sell to me lah, you keep it also no use.'];
   soft(true); modalOpt({ need: 'Tap See the offer' });
-  openModal(`<div class="sheet" style="max-width:440px"><div class="row" style="margin:0"><div style="width:44px;height:44px">${Art.token(from.token)}</div><h2 style="margin:0">${esc(from.name)} wants a deal</h2></div><div class="reply">"${lines[(S.turns + o.get[0]) % lines.length]}"</div>${humans() > 1 ? '<p>' + esc(me.name) + ', this offer is for you.</p>' : ''}<p>They want <b>${names(o.get)}</b> <small>(list price ${fmt(o.get.reduce((v, i) => v + H.SQ[i].price, 0))})</small>.</p>${getsLine}${dealNotes(o, o.to)}<div class="row"><button class="big" id="y">Deal</button><button class="alt" id="n">No thanks</button></div></div>`, (m) => {
+  openModal(`<div class="sheet" style="max-width:440px"><div class="row" style="margin:0"><div style="width:44px;height:44px">${Art.token(from.token)}</div><h2 style="margin:0">${esc(from.name)} wants a deal</h2></div><div class="reply">"${esc(o.reply || lines[(S.turns + o.get[0]) % lines.length])}"</div>${humans() > 1 ? '<p>' + esc(me.name) + ', this offer is for you.</p>' : ''}<p>They want <b>${names(o.get)}</b> <small>(list price ${fmt(o.get.reduce((v, i) => v + H.SQ[i].price, 0))})</small>.</p>${getsLine}${dealNotes(o, o.to)}${o.countered ? '' : `<p class="haggleAsk"><b>Want more?</b> Ask ${esc(from.name)} to add cash. You get one try.</p><div class="haggle">${H.COUNTER_ASKS.map((x) => `<button data-x="${x}">Ask ${fmt(x)} more</button>`).join('')}</div>`}<div class="row"><button class="big" id="y">Deal</button><button class="alt" id="n">No thanks</button></div></div>`, (m) => {
+    m.querySelectorAll('[data-x]').forEach((b) => b.onclick = () => { closeModal(); act(H.counterProposal, +b.dataset.x); });
     $('#y', m).onclick = () => { closeModal(); act(H.answerProposal, true); };
     $('#n', m).onclick = () => { closeModal(); act(H.answerProposal, false); };
   });
@@ -1413,7 +1442,7 @@ function trade() {
 }
 
 function fullRulesHTML() {
-  return `<ul class="rules"><li>Everyone starts with ${fmt(H.START_CASH)}. With the BTO Ballot on, everyone also gets 2 HDB homes in different estates, paid from that money. Roll two dice and move around the island.</li><li>Land on unowned property to buy it. Others pay you rent when they land on yours. If you pass, it goes to auction: everyone takes turns to raise the bid or drop out, and the top bid wins.</li><li>Every character has a small power, like collecting 10% more rent or buying 5% cheaper. You see it when you pick a character.</li><li>Chaos Mode: news every 2 rounds, wild events three times as often, and everyone starts with a sabotage card and gets one at every Payday.</li><li>Daily challenge: the same starting board for everyone today. Beat your best score.</li><li>Unowned squares show their price. Owned ones show a tag in the owner's colour with the rent you pay there.</li><li>Every 3 rounds a breaking news headline hits, with a kopitiam rumour one round before. It can pay or charge everyone, or double or halve rents for some areas for 3 rounds.</li><li>Kopi Talk sometimes brings a lobang: put money in for a chance at a big payout, or play safe. Your choice.</li><li>Once in a blue moon, something wild happens: an en bloc jackpot, Ah Gong's inheritance, a circuit breaker or a property bubble.</li><li>Jackpot machine: you start with one spin and get another at every Payday. Bet ${H.SPIN_BETS.map(fmt).join(', ')}. Three durians pay 3x, three ang baos 2x, three oranges 1.5x, and three kopi give you a free Pick 1 of 2 roll. The machine is kinder to whoever is last and stingier to whoever leads.</li><li>The jackpot pot starts at ${fmt(H.POT_START)} and must drop before ${fmt(H.POT_CAP)}. Part of every losing bet, plus some GST and ERP, grows it. When it drops, a ${fmt(H.SPIN_BETS[2])} bet takes all of it, ${fmt(H.SPIN_BETS[1])} takes half and ${fmt(H.SPIN_BETS[0])} a quarter. After a win of up to ${fmt(H.BIG_LIMIT)}, go home with it or go big once: an even chance to double it. Huat Hour gives everyone a free spin, and 2 to whoever is last.</li><li>4D pool: buy one ${fmt(H.FOUR_PRICE)} number per draw. One number comes out every ${H.FOUR_EVERY} rounds and once more when the game ends. The closest ticket takes the whole pool. If the bank's own number is closer than everyone's, the pool rolls over to the next draw.</li><li>Danger rolls: when a big rent is within reach of your next roll, the board dims and the deadly squares turn red, with the odds of landing on one.</li><li>Own a whole colour set to double the rent and build storeys (up to 4, then a Tower). Build evenly.</li><li>Pass Payday to collect ${fmt(H.PAYDAY)} and a power-up, if you're not holding one: Grab Shortcut (+3 steps), Rent Shield (skip your next rent) or Taxman Visit (the richest other player pays you up to $1M). The further behind you are, the better your odds of the Taxman.</li><li>Hawker Centre: pick 1 of 3 ang baos.</li><li>Once every lap you can tap Pick 1 of 2 rolls: you roll twice and choose where to land.</li><li>Sabotage cards come from Payday, Kopi Talk and Ang Bao. Hold up to 2. Complain to MP stops a player's rent for a round, MRT Breakdown cancels their next roll, Report to IRAS taxes the richest player, Call Your Father pays you $1M, and Mother's Slipper blocks the next sabotage played on you.</li><li>MRT lines pay more the more lines you own. Senoko and Marina Barrage charge by the dice roll.</li><li>Kena ICT sends you to Tekong. Roll doubles, pay ${fmt(H.BAIL)} or use an exemption letter to book out. Three doubles in a row also sends you there.</li><li>Short of cash? Sell storeys or mortgage property. Can't pay at all? Bankrupt, GG.</li><li>Trade anytime on your turn. If a bot names a price, you can pay it, offer less, or walk away. Bots may offer you deals too.</li><li>With a round limit, the last 3 rounds are Huat Hour: night falls and landing rent is 1.5x. The richest player (cash plus property) wins when time is up.</li><li>The GitHub version counts how many games are played, with no names and no cookies.</li></ul>`;
+  return `<ul class="rules"><li>Everyone starts with ${fmt(H.START_CASH)}. With the BTO Ballot on, everyone also gets 2 HDB homes in different estates, paid from that money. Roll two dice and move around the island.</li><li>Land on unowned property to buy it. Others pay you rent when they land on yours. If you pass, it goes to auction: everyone takes turns to raise the bid or drop out, and the top bid wins.</li><li>Every character has a small power, like collecting 10% more rent or buying 5% cheaper. You see it when you pick a character.</li><li>Chaos Mode: news every 2 rounds, wild events three times as often, and everyone starts with a sabotage card and gets one at every Payday.</li><li>Daily challenge: the same starting board for everyone today. Beat your best score.</li><li>Unowned squares show their price. Owned ones show a tag in the owner's colour with the rent you pay there.</li><li>Every 3 rounds a breaking news headline hits, with a kopitiam rumour one round before. It can pay or charge everyone, or double or halve rents for some areas for 3 rounds.</li><li>Kopi Talk sometimes brings a lobang: put money in for a chance at a big payout, or play safe. Your choice.</li><li>Once in a blue moon, something wild happens: an en bloc jackpot, Ah Gong's inheritance, a circuit breaker or a property bubble.</li><li>Jackpot machine: you start with one spin and get another at every Payday. Bet ${H.SPIN_BETS.map(fmt).join(', ')}. Three durians pay ${H.SPIN_PAYS[0].x}x, three ang baos ${H.SPIN_PAYS[1].x}x, three oranges ${H.SPIN_PAYS[2].x}x, and three kopi give you a free Pick 1 of 2 roll. The sheet shows your chance of a cash win before you spin. The machine is kinder to whoever is last and stingier to whoever leads.</li><li>The jackpot pot starts at ${fmt(H.POT_START)} and must drop before ${fmt(H.POT_CAP)}. Part of every losing bet, plus some GST and ERP, grows it. When it drops, a ${fmt(H.SPIN_BETS[2])} bet takes all of it, ${fmt(H.SPIN_BETS[1])} takes half and ${fmt(H.SPIN_BETS[0])} a quarter. After a win of up to ${fmt(H.BIG_LIMIT)}, go home with it or go big once: an even chance to double it. Huat Hour gives everyone a free spin, and 2 to whoever is last.</li><li>4D pool: buy one ${fmt(H.FOUR_PRICE)} number per draw. One number comes out every ${H.FOUR_EVERY} rounds and once more when the game ends. The closest ticket takes the whole pool. If the bank's own number is closer than everyone's, the pool rolls over to the next draw.</li><li>Danger rolls: when a big rent is within reach of your next roll, the board dims and the deadly squares turn red, with the odds of landing on one.</li><li>Own a whole colour set to double the rent and build storeys (up to 4, then a Tower). Build evenly.</li><li>Pass Payday to collect ${fmt(H.PAYDAY)} and a power-up, if you're not holding one: Grab Shortcut (+3 steps), Rent Shield (skip your next rent) or Taxman Visit (the richest other player pays you up to $1M). The further behind you are, the better your odds of the Taxman.</li><li>Hawker Centre: pick 1 of 3 ang baos.</li><li>Once every lap you can tap Pick 1 of 2 rolls: you roll twice and choose where to land.</li><li>Sabotage cards come from Payday, Kopi Talk and Ang Bao. Hold up to 2. Complain to MP stops a player's rent for a round, MRT Breakdown cancels their next roll, Report to IRAS taxes the richest player, Call Your Father pays you $1M, and Mother's Slipper blocks the next sabotage played on you.</li><li>MRT lines pay more the more lines you own. Senoko and Marina Barrage charge by the dice roll.</li><li>Kena ICT sends you to Tekong. Roll doubles, pay ${fmt(H.BAIL)} or use an exemption letter to book out. Three doubles in a row also sends you there.</li><li>Short of cash? Sell storeys or mortgage property. Can't pay at all? Bankrupt, GG.</li><li>Trade anytime on your turn. If a bot names a price, you can pay it, offer less, or walk away. Bots may offer you deals too.</li><li>With a round limit, the last 3 rounds are Huat Hour: night falls and landing rent is 1.5x. The richest player (cash plus property) wins when time is up.</li><li>The GitHub version counts how many games are played, with no names and no cookies.</li></ul>`;
 }
 const HOWTO = [
   { ic: 'die', h: 'Roll and move', t: 'Tap Roll. Your piece walks around Singapore.' },
@@ -1857,7 +1886,7 @@ function dailyResult() {
 
 // Anonymous play counts (GoatCounter, no cookies, no names). Only on the GitHub site.
 const STATS_ON = /(^|\.)github\.io$/.test(location.hostname) && !/[?&]nostats=1/.test(location.search);
-const APP_VER = '2.1.0';
+const APP_VER = '2.2.0';
 if (STATS_ON) {
   const g = document.createElement('script');
   g.async = true; g.src = 'https://gc.zgo.at/count.js';
@@ -1869,24 +1898,27 @@ function track(name, title) {
 }
 // Anonymous crash reports: a short, cleaned error message and the game phase. No names, no typed text.
 const crashSeen = new Set();
-function reportCrash(msg, line) {
+function reportCrash(msg, line, stack) {
   try {
     if (!STATS_ON || crashSeen.size >= 3) return;
+    // Where it broke: the first function name in the stack, so the log points at the code.
+    const fn = (String(stack || '').split('\n').map((l) => (l.match(/^\s*(?:at\s+)?([A-Za-z_$][\w$.]*)\s*[@(]/) || [])[1]).find((x) => x && !/^(Error|Object|Array|eval)$/.test(x))) || '';
+    if (fn) msg = String(msg || 'unknown') + ' in ' + fn;
     const clean = String(msg || 'unknown').replace(/(["'`]).*?\1/g, '…').replace(/[^A-Za-z0-9 .:()_-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 70);
     const key = clean + '@' + (line || 0);
     if (crashSeen.has(key)) return;
     crashSeen.add(key);
     const phase = (typeof S !== 'undefined' && S && S.phase) || 'menu';
     const slug = clean.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40);
-    track('err-' + slug, 'Error (' + phase + ', line ' + (line || '?') + '): ' + clean);
+    track('err-' + slug, 'Error v' + APP_VER + ' (' + phase + ', line ' + (line || '?') + '): ' + clean);
   } catch (e) { /* never break the game */ }
 }
 // If something breaks mid-turn, unfreeze the game so nobody is left stuck.
 function recoverAfterCrash() {
   setTimeout(() => { try { if (S && busy && S.phase !== 'over') { busy = false; next(); } } catch (e) { /* ignore */ } }, 600);
 }
-window.addEventListener('error', (e) => { reportCrash(e.message, e.lineno); recoverAfterCrash(); });
-window.addEventListener('unhandledrejection', (e) => { reportCrash(e.reason && (e.reason.message || e.reason), 0); recoverAfterCrash(); });
+window.addEventListener('error', (e) => { reportCrash(e.message, e.lineno, e.error && e.error.stack); recoverAfterCrash(); });
+window.addEventListener('unhandledrejection', (e) => { reportCrash(e.reason && (e.reason.message || e.reason), 0, e.reason && e.reason.stack); recoverAfterCrash(); });
 function gameKind(cfg) {
   const humans = cfg.players.filter((p) => p.kind === 'human').length;
   if (cfg.daily) return 'daily';
@@ -2128,19 +2160,19 @@ function luckSheet() {
   LUCK.after = null; $('#tip').classList.remove('show');
   const can = H.SPIN_BETS.filter((b) => b <= pl.cash);
   if (!can.includes(LUCK.bet)) LUCK.bet = can.includes(H.SPIN_BETS[1]) ? H.SPIN_BETS[1] : can[0] || H.SPIN_BETS[0];
-  const kind = H.kindness(S, p), kindTxt = kind > 1 ? 'You are last, so the machine is kinder to you.' : kind < 1 ? 'You are leading, so the machine is stingier to you.' : '';
+  const kind = H.kindness(S, p), winPct = Math.round(100 * Math.min(1, H.SPIN_PAYS.reduce((a, o) => a + o.odds, 0) * kind)), kindTxt = 'Your chance of a cash win: ' + winPct + '%' + (kind > 1 ? ', better because you are last.' : kind < 1 ? ', lower because you are leading.' : '.');
   const why = pl.jail ? 'No jackpot machine in Tekong.' : n <= 0 ? 'No spins left. Pass Payday to get one.' : pl.cash < H.SPIN_BETS[0] ? 'Not enough cash to spin.' : '';
   soft(true);
   openModal(`<div class="sheet luck"><div class="cab"><div class="cabT"><span>Jackpot</span><b class="led">${potSay()}</b></div>
     ${reelsHTML(a.reels || [0, 0, 0])}
     <p class="cabM${a.bad ? ' bad' : a.msg ? ' good' : ''}" aria-live="polite">${esc(a.msg || 'Pot must drop by ' + fmt(H.POT_CAP))}</p>
     ${PAYS_HTML()}
-    <div class="bets" role="radiogroup" aria-label="Your bet">${H.SPIN_BETS.map((b) => `<button role="radio" data-bet="${b}" aria-checked="${b === LUCK.bet}"${b > pl.cash ? ' disabled' : ''}><b>${fmt(b)}</b><small>${H.potShare(b) >= 1 ? 'all' : H.potShare(b) >= 0.5 ? 'half' : 'a quarter'} of the pot</small></button>`).join('')}</div>${kindTxt ? `<small class="cabN">${kindTxt}</small>` : ''}
+    <div class="bets" role="radiogroup" aria-label="Your bet">${H.SPIN_BETS.map((b) => `<button role="radio" data-bet="${b}" aria-checked="${b === LUCK.bet}"${b > pl.cash ? ' disabled' : ''}><b>${fmt(b)}</b><small>${H.potShare(b) >= 1 ? 'all' : H.potShare(b) >= 0.5 ? 'half' : 'a quarter'} of the pot</small></button>`).join('')}</div><small class="cabN">${kindTxt}</small>
     <button class="big spinB" id="spin"${why ? ' disabled' : ''}>${why ? 'Spin' : 'Spin' + (n > 1 ? ' (' + n + ' left)' : '')}</button>${why ? `<small class="whyNot">${why}</small>` : ''}</div>
     <div class="four"><div class="fourH"><b>4D pool ${fmt(H.fourPool(S))}</b><span>${fourWhen()}</span></div>${tix != null
     ? `<div class="slip"><span>Your number</span><b>${esc(tix)}</b></div><small>Good luck. The closest number to the draw takes the pool.</small>`
     : `<div class="fourIn"><input id="fnum" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" placeholder="0000" aria-label="Your 4D number" value="${esc(prefs.four || '')}"><button class="alt" id="qp">Quick pick</button><button class="big" id="b4"${pl.cash < H.FOUR_PRICE ? ' disabled' : ''}>Buy ${fmt(H.FOUR_PRICE)}</button></div>
-      <small id="f4m">Your ${fmt(H.FOUR_PRICE)} goes into the pool. The closest number to the draw takes it all. If the bank's number is closer, it rolls over.</small>`}</div>
+      <small id="f4m">The pool grows with every ticket until the draw, and the bank adds ${fmt(H.FOUR_SEED)} to start each one. The closest number takes it all. If the bank's number is closer, it rolls over.</small>`}</div>
     <div class="row luckEnd"><button class="alt" id="x">Back to the board</button></div></div>`, (m) => {
     m.querySelectorAll('[data-bet]').forEach((b) => b.onclick = () => { LUCK.bet = +b.dataset.bet; Snd.click(); m.querySelectorAll('[data-bet]').forEach((o) => o.setAttribute('aria-checked', String(o === b))); });
     $('#spin', m).onclick = () => { if (busy || !H.canSpin(S)) return; const box = $('.luck', m); box.classList.add('spinning'); box.querySelectorAll('button,input').forEach((q) => { q.disabled = true; }); act(H.spin, LUCK.bet); };
@@ -2322,7 +2354,7 @@ async function fourShow(e) {
 // Phones connect directly (WebRTC) using the free public PeerJS service to find each other.
 const ROOM_ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ';
 const MAX_SEATS = 4;
-const CMD_OK = new Set(['stallChoice', 'coeBid', 'roll', 'jailPay', 'jailCard', 'useItem', 'rollTwo', 'rollAgain', 'itemAgain', 'endTurn', 'buy', 'decline', 'pickAng', 'payDebt', 'giveUp', 'answerProposal', 'applyTrade', 'propose', 'gamble', 'aucBid', 'chooseRoll', 'useSab', 'spin', 'goBig', 'buyFour']);
+const CMD_OK = new Set(['stallChoice', 'coeBid', 'roll', 'jailPay', 'jailCard', 'useItem', 'rollTwo', 'rollAgain', 'itemAgain', 'endTurn', 'buy', 'decline', 'pickAng', 'payDebt', 'giveUp', 'answerProposal', 'counterProposal', 'applyTrade', 'propose', 'gamble', 'aucBid', 'chooseRoll', 'useSab', 'spin', 'goBig', 'buyFour']);
 function cmdName(fn) {
   for (const k in CMD_X) if (CMD_X[k] === fn) return k;
   for (const k in H) if (H[k] === fn) return k;
