@@ -14,7 +14,18 @@ Tick **Steady rent** in Custom Game for a 10- or 25-round game. Leave it off for
 
 Each round ends with a bank payment to every player for their unmortgaged homes. The payment is based on list price, rounded to the nearest $10k per home. A single property earns 1%, a complete set earns 2%, one to four storeys earn 3–6%, and a tower earns 8%. Buildings of three storeys or more charge about 35% less landing rent. News and Huat Hour (the last 3 rounds) affect landing rent only.
 
-## What's new in 1.9
+## What's new in 1.10
+
+Jackpot and 4D rebalanced. In simulated four-player games, luck money used to change the winner in about 1 in 3. Now it is about 1 in 7.
+
+- **Free spins:** you no longer bet. You start with one spin, get another at every Payday and can hold 3. Three oranges pay $500k, three ang baos $1M, three durians $1.5M, and three kopi give a Rent Shield.
+- **A smaller, steadier pot:** it starts at $2M, grows every round and with every miss, and stops at $5M. GST and ERP no longer feed it. 8 8 8 pays on the spot.
+- **Go big or go home:** doubling is 6 in 10, then 5 in 10, then 4 in 10, up to $4M. Ten lanterns show the odds.
+- **Huat Hour:** 8 8 8 is twice as likely, and whoever is last gets a bonus spin.
+- **4D Big and Small:** a ticket is $100k. Big checks all three winning numbers (2 digits pay $500k, 3 pay $1.5M, 4 pay $8M). Small checks only the 1st prize (2 digits pay $1.5M, 3 pay $4M, 4 pay $10M).
+- Online: everyone in a room needs version 1.10.0.
+
+### What's new in 1.9
 
 - **Jackpot machine:** you start with one spin and get another at every Payday. Bet $500k, $1M or $2M. Three oranges pay 2x, three ang baos 3x, three durians 5x, and 8 8 8 wins the whole pot. Half of every losing bet, plus GST and ERP, grows the pot.
 - **Go big or go home:** after a win, keep the money or take an even chance to double it, up to 3 times.

@@ -231,18 +231,18 @@ test('1.8 Play now: 4 players, first game is simpler, and the results tell a mom
   } finally { await win.happyDOM.close(); }
 });
 
-test('1.9 jackpot and 4D: spin, choose, and buy a number from the sheet', async () => {
+test('1.10 jackpot and 4D: spin, choose, and buy a number from the sheet', async () => {
   const { win, doc, errors } = await boot(390, 664, { len: 10, tut: 1, done: 1, ballot: false });
   const until = async (f, n = 1500) => { while (n-- > 0 && !f()) await sleep(4); return f(); };
   doc.querySelector('#setup #back').click(); // boot() opens the custom form
   doc.querySelector('#now').click();
   const luck = () => doc.querySelector('#acts [data-k="luck"]');
   assert.ok(await until(() => { const b = doc.querySelector('#modal.show button'); if (b && !luck()) b.click(); if (doc.querySelector('#modal.show')) win.document.querySelector('#modal').classList.remove('show'); return luck(); }), 'button shows on your turn');
-  assert.match(doc.querySelector('#potSign b').textContent, /^\$5M$/);
+  assert.match(doc.querySelector('#potSign b').textContent, /^\$2M$/);
   const S = () => win.__huat.S;
   // a spin that wins
   const H2 = win.__huat.H;
-  let k = 1; for (; ; k++) { const c = JSON.parse(JSON.stringify(S())); c.seed = k; if (H2.spin(c, 1000).find((e) => e.t === 'spin').win === 2000) break; }
+  let k = 1; for (; ; k++) { const c = JSON.parse(JSON.stringify(S())); c.seed = k; if (H2.spin(c).find((e) => e.t === 'spin').win === 1000) break; }
   S().seed = k;
   luck().click();
   assert.ok(doc.querySelector('.sheet.luck #spin'));
@@ -251,13 +251,16 @@ test('1.9 jackpot and 4D: spin, choose, and buy a number from the sheet', async 
   const before = S().players[0].cash;
   doc.querySelector('#home').click();
   assert.ok(await until(() => !win.__huat.busy && S().phase === 'roll'));
-  assert.strictEqual(S().players[0].cash, before + 2000);
+  assert.strictEqual(S().players[0].cash, before + 1000);
   // a 4D ticket
   luck().click();
-  const f = doc.querySelector('#fnum'); f.value = '8838'; doc.querySelector('#b4').click();
+  const f = doc.querySelector('#fnum'); f.value = '8838'; doc.querySelector('[data-kind="small"]').click();
+  assert.match(doc.querySelector('#f4m').textContent, /Only the 1st prize/);
+  doc.querySelector('#b4').click();
   assert.ok(await until(() => doc.querySelector('.slip b')), 'ticket shows');
   assert.strictEqual(doc.querySelector('.slip b').textContent, '8838');
   assert.strictEqual(S().luck.tix[0], '8838');
+  assert.strictEqual(H2.fourKind(S(), 0), 'small');
   assert.deepStrictEqual(errors, []);
   await win.happyDOM.close();
 });
