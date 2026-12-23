@@ -43,13 +43,6 @@ await need('MRT breakdown',()=>{S.phase='stall';},'grab');
 await need('Auction',()=>{S.phase='auction';S.auc={i:unowned,bid:0,lead:-1,in:[0,1,2],at:0,back:'end'};},'auction');
 await need('COE bid',()=>{S.phase='coe';S.coe={order:[0,1,2],at:0,bids:{},back:'roll'};},'coe');
 await need('Deal offer',()=>{const mine=H.SQ.find(q=>q.type==='prop'&&S.own[q.i]===-1).i;S.own[mine]=1;S.phase='deal';S.turn=1;S.proposal={from:1,to:0,give:[mine],get:[],cashGive:0,cashGet:500,back:'end'};},'offer');
-// Pick 1 of 2 roll choice
-await settle();reset();S.phase='roll';S.again=false;S.players[0].stall=0;S.players[0].jail=false;S.players[0].pick2=true;S.own[unowned]=-1;K.renderAll();await sleep(30);
-console.log('acts:',acts(),S.phase,shown());d.querySelector('#acts [data-k="two"]').click();await sleep(30);d.querySelector('#twoGo').click();let t=0;while(!d.querySelector('#modal.show .choiceSheet .lookB')&&t<100){await sleep(20);t++;}
-ok('Pick 1 of 2 choice: Look at the board',!!d.querySelector('#modal.show .lookB'));d.querySelector('#modal .lookB').click();await sleep(30);
-ok('Pick 1 of 2 choice: comeback button',!shown()&&!!d.querySelector('#acts [data-k="choose"]'),acts());
-d.querySelector('#acts [data-k="choose"]').click();await sleep(40);d.querySelector('.choiceSheet [data-r="0"]').click();await settle();
-while(shown()&&d.querySelector('#modal .mX,#modal .lookB')){const b=d.querySelector('#modal .lookB')||d.querySelector('#modal .mX');b.click();await sleep(40);} await settle();
 // optional sheets with X
 async function opt(name,open){ reset();S.phase='end';S.again=false;K.renderAll();await sleep(30);await open();await sleep(60);
   const x=d.querySelector('#modal.show .mX');ok(name+': has X',!!x);if(x){x.click();await sleep(30);ok(name+': X closes',!shown());}}

@@ -466,29 +466,13 @@ test('1.3 counteroffer: paying the ask works, a lowball gets a final middle pric
   assert.ok(finals === 200);
 });
 
-test('1.3 pick 1 of 2 rolls: every second lap, lands on the chosen roll, refreshes at Payday', () => {
+test('2.3 Pick 1 of 2 rolls is gone: dice decide where you land', () => {
   const s = H.newGame(cfg(2, 'human'), 12);
-  const ev = H.rollTwo(s);
-  assert.strictEqual(s.phase, 'choose');
-  const [a, b] = s.choice;
-  assert.ok(a[0] + a[1] !== b[0] + b[1], 'two different totals');
   assert.strictEqual(s.players[0].pick2, false);
-  assert.ok(ev.some((e) => e.t === 'choice'));
-  H.chooseRoll(s, 1);
-  assert.strictEqual(s.players[0].pos, (b[0] + b[1]) % H.N);
-  assert.notStrictEqual(s.phase, 'choose');
-  // can't use it again this lap
-  if (s.phase === 'buy') H.decline(s); if (s.phase === 'gamble') H.gamble(s, false); if (s.phase === 'pick') H.pickAng(s, 0);
-  while (s.phase !== 'roll' || s.turn !== 0) { if (s.phase === 'end') H.endTurn(s); else if (s.phase === 'roll') { H.roll(s, [1, 2]); } else if (s.phase === 'buy') H.decline(s); else if (s.phase === 'gamble') H.gamble(s, false); else if (s.phase === 'pick') H.pickAng(s, 0); else if (s.phase === 'debt') H.payDebt(s); else break; }
-  s.again = false; s.players[0].jail = false;
-  assert.strictEqual(H.rollTwo(s).length, 0, 'used up this lap');
-  // 2.2.1: passing Payday gives it back every second lap
-  s.players[0].pos = H.N - 2; s.players[0].item = 'taxman'; s.players[0].laps = 0;
-  H.roll(s, [1, 2]);
-  assert.strictEqual(s.players[0].pick2, false, 'not after one lap');
-  s.players[0].laps = 1; s.players[0].pos = H.N - 2; s.phase = 'roll'; s.turn = 0; s.again = false;
-  H.roll(s, [1, 2]);
-  assert.strictEqual(s.players[0].pick2, true, 'back after the second lap');
+  assert.deepStrictEqual(H.rollTwo(s), []);
+  s.players[0].pick2 = true; s.players[0].coe = 2; // an old save
+  assert.deepStrictEqual(H.rollTwo(s), []);
+  assert.strictEqual(s.phase, 'roll');
 });
 
 test('1.3 sabotage: each card works, slipper blocks, max 2 held', () => {
@@ -544,7 +528,7 @@ test('1.3 sabotage: each card works, slipper blocks, max 2 held', () => {
   assert.strictEqual(H.useSab(s, 1, 1).length, 0);
 });
 
-test('1.3 bots use sabotage and the two-roll pick in real games', () => {
+test('1.3 bots use sabotage in real games, and never pick their roll', () => {
   let sab = 0, two = 0, stall = 0, block = 0, games = 0;
   for (let seed = 1; seed <= 120; seed++) {
     const s = H.newGame(cfg(4, 'bot', 15), seed);
@@ -559,7 +543,7 @@ test('1.3 bots use sabotage and the two-roll pick in real games', () => {
     games++;
   }
   assert.ok(sab / games > 0.5, 'sabotage played ' + sab);
-  assert.ok(two / games > 0.3, 'two-roll used ' + two);
+  assert.strictEqual(two, 0, '2.3: nobody picks their roll');
   assert.ok(stall > 0 && block > 0);
 });
 
@@ -715,11 +699,14 @@ test('1.7 MRT Grab, Reverse Uno bounce, revenge, COE bidding war', () => {
   const ev = H.botStep(q);
   const rv = ev.find((e) => e.t === 'coeReveal');
   assert.ok(rv); assert.strictEqual(rv.winner, 1); assert.strictEqual(rv.amt, H.COE_MAX);
-  assert.strictEqual(q.players[1].cash, cB - H.COE_MAX); assert.strictEqual(q.players[1].coe, H.COE_PRIZE);
+  assert.strictEqual(q.players[1].cash, cB - H.COE_MAX); assert.strictEqual(q.players[1].coeBonus, H.COE_PRIZE);
   assert.strictEqual(q.phase, 'roll'); assert.strictEqual(q.turn, 0);
-  // COE charges let you pick 1 of 2 even after the lap pick is used
-  q.turn = 1; q.players[1].pick2 = false;
-  const e2 = H.rollTwo(q); assert.ok(e2.some((e) => e.t === 'choice')); assert.strictEqual(q.players[1].coe, H.COE_PRIZE - 1);
+  // 2.3: the prize is extra cash at the next Paydays, and nobody can pick their roll
+  q.turn = 1; q.players[1].pos = H.N - 2; const c1 = q.players[1].cash;
+  assert.deepStrictEqual(H.rollTwo(q), []);
+  const e2 = H.roll(q, [1, 2]); assert.ok(e2.some((e) => e.t === 'log' && /COE bonus/.test(e.text)));
+  assert.strictEqual(q.players[1].coeBonus, H.COE_PRIZE - 1);
+  assert.ok(q.players[1].cash >= c1 + H.PAYDAY + H.COE_BONUS - 1000, 'Payday plus the COE bonus');
   // never in the final round
   const f = H.newGame({ players: [{ name: 'You', kind: 'human', token: 0 }, { name: 'B', kind: 'bot', token: 1 }], maxRounds: 8 }, 2);
   f.round = 7; f.turn = 1; f.phase = 'end';
@@ -881,10 +868,10 @@ test('2.0 go big: one even flip on wins up to the limit; bigger wins pay at once
   assert.ok(big.ev.some((x) => x.t === 'bigHome'));
 });
 
-test('2.0 jackpot: three kopi give a free Pick 1 of 2 roll', () => {
-  const { s, ev } = seek(() => { const g = luckGame(); g.luck.mark = H.POT_CAP; return g; }, (g) => H.spin(g, 200), (e) => e.find((x) => x.t === 'spin').item === 'pick');
-  assert.deepStrictEqual(ev.find((x) => x.t === 'spin').reels, [4, 4, 4]);
-  assert.strictEqual(s.players[0].coe, 1);
+test('2.3 jackpot: three kopi give your bet back', () => {
+  const { ev } = seek(() => { const g = luckGame(); g.luck.mark = H.POT_CAP; return g; }, (g) => H.spin(g, 200), (e) => { const x = e.find((y) => y.t === 'spin'); return x.reels[0] === 4 && x.win > 0; });
+  const sp = ev.find((x) => x.t === 'spin');
+  assert.deepStrictEqual(sp.reels, [4, 4, 4]); assert.strictEqual(sp.win, 200); assert.ok(!sp.item);
 });
 
 test('2.0 jackpot: Payday gives a spin up to 3, tax feeds the pot, Tekong and bad bets are refused', () => {

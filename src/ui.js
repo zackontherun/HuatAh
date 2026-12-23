@@ -500,7 +500,7 @@ function renderDanger() {
   if (!STAGE) lightsOff();
   if (!S || busy || STAGE) return;
   const risk = dangerNow();
-  if (risk) { lightsOn(risk, false); tip('danger', 'Red squares mean big rent. If you have Pick 1 of 2 rolls, use it to dodge them.'); }
+  if (risk) { lightsOn(risk, false); tip('danger', 'Red squares mean big rent. Roll and hope, or keep cash ready to pay.'); }
   if (S.phase !== 'roll') return;
   const k = S.turn, p = S.players[k];
   if (!p || !isHuman(k) || p.jail || p.out) return;
@@ -682,7 +682,6 @@ function renderActs() {
       msg(risk ? dangerMsg(risk) : S.again ? 'Doubles! Roll again.' : (humans() > 1 ? p.name + ', tap Roll' : 'Your turn, tap Roll'));
       b(S.again ? 'Roll again' : 'Roll', () => act(H.roll), 'big go' + (risk ? ' hot' : ''), false, 'roll', IC_DIE);
       if (p.item && p.item !== 'shield') b('Use ' + H.ITEMS[p.item].name, () => act(H.useItem), 'sm item', false, 'item');
-      if ((p.pick2 || p.coe > 0) && !p.stall && !S.again) b(p.pick2 ? 'Pick 1 of 2 rolls' : 'COE pick 1 of 2 (' + p.coe + ')', twoInfo, 'sm two', false, 'two', IC_DIE);
     }
     sabBtn(p);
     extras();
@@ -974,7 +973,7 @@ async function play(ev) {
         else { feed('Waited for the train', e.p); Snd.bad(); banner('Waiting for the train', e.text, isHuman(e.p) ? 'bad' : 'good'); face(e.p, '😤'); }
         await W(1500); renderPlayers(); break;
       case 'tenants': feed('Tenants paid ' + fmt(e.amt), e.p); floatText(e.p, 'Tenants +' + fmt(e.amt), '#1f7a45'); Snd.coin(); if (isHuman(e.p)) tip('tenants', 'Places with storeys pay you a little rent from tenants every Payday, even if nobody lands there.'); await W(500); break;
-      case 'coeStart': Snd.news(); feed('COE bidding war! Everyone bids in secret.'); banner('COE bidding war!', 'Everyone bids in secret. Top bid wins ' + e.prize + ' Pick 1 of 2 rolls.', 'huat'); shake(); await W(1700); break;
+      case 'coeStart': Snd.news(); feed('COE bidding war! Everyone bids in secret.'); banner('COE bidding war!', 'Everyone bids in secret. Top bid gets ' + fmt(H.COE_BONUS) + ' extra at each of their next ' + e.prize + ' Paydays.', 'huat'); shake(); await W(1700); break;
       case 'coeBid': floatText(e.p, 'Bid sealed', '#7a3cc2'); feed('Sealed a COE bid', e.p); Snd.stamp(); await W(isHuman(e.p) ? 200 : 450); break;
       case 'coeReveal': await coeReveal(e); renderPlayers(); break;
       case 'sabGet': {
@@ -1448,7 +1447,7 @@ function trade() {
 }
 
 function fullRulesHTML() {
-  return `<ul class="rules"><li>Everyone starts with ${fmt(H.START_CASH)}. With the BTO Ballot on, everyone also gets 2 HDB homes in different estates, paid from that money. Roll two dice and move around the island.</li><li>Land on unowned property to buy it. Others pay you rent when they land on yours. If you pass, it goes to auction: everyone takes turns to raise the bid or drop out, and the top bid wins.</li><li>Every character has a small power, like collecting 10% more rent or buying 5% cheaper. You see it when you pick a character.</li><li>Chaos Mode: news every 2 rounds, wild events three times as often, and everyone starts with a sabotage card and gets one at every Payday.</li><li>Daily challenge: the same starting board for everyone today. Beat your best score.</li><li>Unowned squares show their price. Owned ones show a tag in the owner's colour with the rent you pay there.</li><li>Every 3 rounds a breaking news headline hits, with a kopitiam rumour one round before. It can pay or charge everyone, or double or halve rents for some areas for 3 rounds.</li><li>Kopi Talk sometimes brings a lobang: put money in for a chance at a big payout, or play safe. Your choice.</li><li>Once in a blue moon, something wild happens: an en bloc jackpot, Ah Gong's inheritance, a circuit breaker or a property bubble.</li><li>Jackpot machine: you start with one spin and get another at every Payday. Bet ${H.SPIN_BETS.map(fmt).join(', ')}. Three durians pay ${H.SPIN_PAYS[0].x}x, three ang baos ${H.SPIN_PAYS[1].x}x, three oranges ${H.SPIN_PAYS[2].x}x, and three kopi give you a free Pick 1 of 2 roll. The sheet shows your chance of a cash win before you spin. The machine is kinder to whoever is last and stingier to whoever leads.</li><li>The jackpot pot starts at ${fmt(H.POT_START)} and must drop before ${fmt(H.POT_CAP)}. Part of every losing bet, plus some GST and ERP, grows it. When it drops, a ${fmt(H.SPIN_BETS[2])} bet takes all of it, ${fmt(H.SPIN_BETS[1])} takes half and ${fmt(H.SPIN_BETS[0])} a quarter. After a win of up to ${fmt(H.BIG_LIMIT)}, go home with it or go big once: an even chance to double it. Huat Hour gives everyone a free spin, and 2 to whoever is last.</li><li>4D pool: buy one ${fmt(H.FOUR_PRICE)} number per draw. One number comes out every ${H.FOUR_EVERY} rounds and once more when the game ends. The closest ticket takes the whole pool. If the bank's own number is closer than everyone's, the pool rolls over to the next draw.</li><li>Danger rolls: when a big rent is within reach of your next roll, the board dims and the deadly squares turn red, with the odds of landing on one.</li><li>Own a whole colour set to double the rent and build storeys (up to 4, then a Tower). Build evenly.</li><li>Pass Payday to collect ${fmt(H.PAYDAY)} and a power-up, if you're not holding one: Grab Shortcut (+3 steps), Rent Shield (skip your next rent) or Taxman Visit (the richest other player pays you up to $1M). The further behind you are, the better your odds of the Taxman.</li><li>Hawker Centre: pick 1 of 3 ang baos.</li><li>Once every lap you can tap Pick 1 of 2 rolls: you roll twice and choose where to land.</li><li>Sabotage cards come from Payday, Kopi Talk and Ang Bao. Hold up to 2. Complain to MP stops a player's rent for a round, MRT Breakdown cancels their next roll, Report to IRAS taxes the richest player, Call Your Father pays you $1M, and Mother's Slipper blocks the next sabotage played on you.</li><li>MRT lines pay more the more lines you own. Senoko and Marina Barrage charge by the dice roll.</li><li>Kena ICT sends you to Tekong. Roll doubles, pay ${fmt(H.BAIL)} or use an exemption letter to book out. Three doubles in a row also sends you there.</li><li>Short of cash? Sell storeys or mortgage property. Can't pay at all? Bankrupt, GG.</li><li>Trade anytime on your turn. If a bot names a price, you can pay it, offer less, or walk away. Bots may offer you deals too.</li><li>With a round limit, the last 3 rounds are Huat Hour: night falls and landing rent is 1.5x. The richest player (cash plus property) wins when time is up.</li><li>The GitHub version counts how many games are played, with no names and no cookies.</li></ul>`;
+  return `<ul class="rules"><li>Everyone starts with ${fmt(H.START_CASH)}. With the BTO Ballot on, everyone also gets 2 HDB homes in different estates, paid from that money. Roll two dice and move around the island.</li><li>Land on unowned property to buy it. Others pay you rent when they land on yours. If you pass, it goes to auction: everyone takes turns to raise the bid or drop out, and the top bid wins.</li><li>Every character has a small power, like collecting 10% more rent or buying 5% cheaper. You see it when you pick a character.</li><li>Chaos Mode: news every 2 rounds, wild events three times as often, and everyone starts with a sabotage card and gets one at every Payday.</li><li>Daily challenge: the same starting board for everyone today. Beat your best score.</li><li>Unowned squares show their price. Owned ones show a tag in the owner's colour with the rent you pay there.</li><li>Every 3 rounds a breaking news headline hits, with a kopitiam rumour one round before. It can pay or charge everyone, or double or halve rents for some areas for 3 rounds.</li><li>Kopi Talk sometimes brings a lobang: put money in for a chance at a big payout, or play safe. Your choice.</li><li>Once in a blue moon, something wild happens: an en bloc jackpot, Ah Gong's inheritance, a circuit breaker or a property bubble.</li><li>Jackpot machine: you start with one spin and get another at every Payday. Bet ${H.SPIN_BETS.map(fmt).join(', ')}. Three durians pay ${H.SPIN_PAYS[0].x}x, three ang baos ${H.SPIN_PAYS[1].x}x, three oranges ${H.SPIN_PAYS[2].x}x, and three kopi give your bet back. The sheet shows your chance of a cash win before you spin. The machine is kinder to whoever is last and stingier to whoever leads.</li><li>The jackpot pot starts at ${fmt(H.POT_START)} and must drop before ${fmt(H.POT_CAP)}. Part of every losing bet, plus some GST and ERP, grows it. When it drops, a ${fmt(H.SPIN_BETS[2])} bet takes all of it, ${fmt(H.SPIN_BETS[1])} takes half and ${fmt(H.SPIN_BETS[0])} a quarter. After a win of up to ${fmt(H.BIG_LIMIT)}, go home with it or go big once: an even chance to double it. Huat Hour gives everyone a free spin, and 2 to whoever is last.</li><li>4D pool: buy one ${fmt(H.FOUR_PRICE)} number per draw. One number comes out every ${H.FOUR_EVERY} rounds and once more when the game ends. The closest ticket takes the whole pool. If the bank's own number is closer than everyone's, the pool rolls over to the next draw.</li><li>Danger rolls: when a big rent is within reach of your next roll, the board dims and the deadly squares turn red, with the odds of landing on one.</li><li>Own a whole colour set to double the rent and build storeys (up to 4, then a Tower). Build evenly.</li><li>Pass Payday to collect ${fmt(H.PAYDAY)} and a power-up, if you're not holding one: Grab Shortcut (+3 steps), Rent Shield (skip your next rent) or Taxman Visit (the richest other player pays you up to $1M). The further behind you are, the better your odds of the Taxman.</li><li>Hawker Centre: pick 1 of 3 ang baos.</li><li>Sabotage cards come from Payday, Kopi Talk and Ang Bao. Hold up to 2. Complain to MP stops a player's rent for a round, MRT Breakdown cancels their next roll, Report to IRAS taxes the richest player, Call Your Father pays you $1M, and Mother's Slipper blocks the next sabotage played on you.</li><li>MRT lines pay more the more lines you own. Senoko and Marina Barrage charge by the dice roll.</li><li>Kena ICT sends you to Tekong. Roll doubles, pay ${fmt(H.BAIL)} or use an exemption letter to book out. Three doubles in a row also sends you there.</li><li>Short of cash? Sell storeys or mortgage property. Can't pay at all? Bankrupt, GG.</li><li>Trade anytime on your turn. If a bot names a price, you can pay it, offer less, or walk away. Bots may offer you deals too.</li><li>With a round limit, the last 3 rounds are Huat Hour: night falls and landing rent is 1.5x. The richest player (cash plus property) wins when time is up.</li><li>The GitHub version counts how many games are played, with no names and no cookies.</li></ul>`;
 }
 const HOWTO = [
   { ic: 'die', h: 'Roll and move', t: 'Tap Roll. Your piece walks around Singapore.' },
@@ -1892,7 +1891,7 @@ function dailyResult() {
 
 // Anonymous play counts (GoatCounter, no cookies, no names). Only on the GitHub site.
 const STATS_ON = /(^|\.)github\.io$/.test(location.hostname) && !/[?&]nostats=1/.test(location.search);
-const APP_VER = '2.2.1';
+const APP_VER = '2.3.0';
 if (STATS_ON) {
   const g = document.createElement('script');
   g.async = true; g.src = 'https://gc.zgo.at/count.js';
@@ -2036,7 +2035,7 @@ function coeSheet() {
   const ask = () => {
     let v = Math.min(cap, Math.round(cap * 0.2 / H.COE_STEP) * H.COE_STEP);
     soft(true); modalOpt({ need: 'Tap Place secret bid' });
-    openModal(`<div class="sheet coeSheet"><h3>COE bidding war${humans() > 1 ? ' \u00b7 ' + esc(pl.name) : ''}</h3><p>Bid in secret. The top bid pays and wins <b>${H.COE_PRIZE} Pick 1 of 2 rolls</b>: roll twice, keep the better one. Good for dodging big rent. Everyone else pays nothing.</p>
+    openModal(`<div class="sheet coeSheet"><h3>COE bidding war${humans() > 1 ? ' \u00b7 ' + esc(pl.name) : ''}</h3><p>Bid in secret. The top bid pays and wins a COE bonus: <b>${fmt(H.COE_BONUS)} extra at each of their next ${H.COE_PRIZE} Paydays</b>. Everyone else pays nothing.</p>
       <div class="coeAmt" id="cv">${fmt(v)}</div><input type="range" id="cr" min="0" max="${cap}" step="${H.COE_STEP}" value="${v}" aria-label="Your bid"${cap ? '' : ' disabled'}>
       <p class="hintc">You have ${fmt(pl.cash)}. Most you can bid: ${fmt(cap)}.</p>
       <div class="row"><button class="big" id="cb">Seal bid</button><button class="alt" id="coePass">Pass (bid $0)</button></div></div>`, (m) => {
@@ -2065,12 +2064,12 @@ async function coeReveal(e) {
   for (let j = rs.length - 1; j >= 0; j--) { rs[j].classList.add('show'); Snd.coin(); await W(380); }
   const wn = $('.coeWin', m);
   if (e.winner >= 0) {
-    if (wn) wn.textContent = (e.tie ? 'Tie! Lucky draw goes to ' : '') + H.say(S.players[e.winner].name, 'pay') + ' ' + fmt(e.amt) + ' and gets ' + e.prize + ' Pick 1 of 2 rolls!';
+    if (wn) wn.textContent = (e.tie ? 'Tie! Lucky draw goes to ' : '') + H.say(S.players[e.winner].name, 'pay') + ' ' + fmt(e.amt) + ' and gets ' + fmt(H.COE_BONUS) + ' extra at the next ' + e.prize + ' Paydays!';
     Snd.huat(); FX.burst(innerWidth / 2, innerHeight / 2, 24, 'coin'); face(e.winner, '🤑');
     S.players.forEach((o, j) => { if (j !== e.winner && !o.out && e.bids.some((b) => b.p === j && b.amt > 0)) face(j, '😭'); });
     feed('Won the COE war for ' + fmt(e.amt), e.winner);
     if (!isHuman(e.winner)) botSay(e.winner, 'huat', true);
-    if (isHuman(e.winner)) tip('coe', 'Your COE gives you Pick 1 of 2 rolls. Look for the button next to Roll.');
+    if (isHuman(e.winner)) tip('coe', 'Your COE pays you ' + fmt(H.COE_BONUS) + ' extra at each of your next ' + H.COE_PRIZE + ' Paydays.');
   } else { if (wn) wn.textContent = 'Nobody bid. Car-lite Singapore!'; feed('Nobody bid in the COE war'); }
   await new Promise((res) => { let done = false; const fin = () => { if (done) return; done = true; if ($('.coeReveal', modal)) closeModal(); res(); }; const ok = $('#ok', m); if (ok) ok.onclick = fin; setTimeout(fin, 4500); });
 }
@@ -2143,7 +2142,7 @@ const potSay = () => fmt(disp.pot != null ? disp.pot : S.luck.pot);
 const spinsOf = (p) => S.players[p].spins || 0;
 const cellsHTML = (list) => list.map((k) => `<i>${Art.luck(H.REELS[k])}</i>`).join('');
 const reelsHTML = (r) => `<div class="reels">${r.map((k) => `<div class="reel"><div class="strip">${cellsHTML([k])}</div></div>`).join('')}</div>`;
-const PAYS_HTML = () => `<div class="pays">${H.SPIN_PAYS.map((o) => `<span>${Art.luck(H.REELS[o.sym])}<b>${o.x}x</b></span>`).join('')}<span>${Art.luck('kopi')}<b>Free pick</b></span></div>`;
+const PAYS_HTML = () => `<div class="pays">${H.SPIN_PAYS.map((o) => `<span>${Art.luck(H.REELS[o.sym])}<b>${o.x}x</b></span>`).join('')}</div>`;
 const pct = (x) => (x * 100).toFixed(x * 100 % 1 ? 1 : 0) + '%';
 function renderPot() {
   const el = $('#potSign'); if (!el) return;

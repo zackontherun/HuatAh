@@ -222,7 +222,7 @@ var Huat = (() => {
       seed: (seed == null ? (Date.now() ^ (Math.random() * 1e9)) : seed) | 0,
       players: cfg.players.map((p, i) => ({
         id: i, name: p.name, kind: p.kind, token: p.token, color: p.color,
-        cash: START_CASH, pos: 0, jail: false, jailTurns: 0, free: 0, out: false, doubles: 0, sabs: [], pick2: true, spins: 1, luckOn: false,
+        cash: START_CASH, pos: 0, jail: false, jailTurns: 0, free: 0, out: false, doubles: 0, sabs: [], pick2: false, spins: 1, luckOn: false,
       })),
       own: Array(N).fill(-1), lvl: Array(N).fill(0), mort: Array(N).fill(false),
       turn: 0, phase: 'roll', round: 1, maxRounds: cfg.maxRounds || 0, botStyle: cfg.botStyle || 'kiasu',
@@ -380,7 +380,8 @@ var Huat = (() => {
     return ev;
   }
   // ---------- COE bidding war: everyone bids in secret, highest pays and wins 3 "pick 1 of 2" rolls ----------
-  const COE_EVERY = 4, COE_MAX = 3000, COE_STEP = 100, COE_PRIZE = 2;
+  // 2.3: the COE winner's next 2 Paydays each pay $1M extra (the prize used to be Pick 1 of 2 rolls).
+  const COE_EVERY = 4, COE_MAX = 3000, COE_STEP = 100, COE_PRIZE = 2, COE_BONUS = 1000;
   function coeBidder(s) { return s.phase === 'coe' && s.coe ? s.coe.order[s.coe.at] : -1; }
   function startCoe(s, ev) {
     const order = s.players.filter((o) => !o.out).map((o) => o.id);
@@ -406,7 +407,7 @@ var Huat = (() => {
       const tied = bids.filter((b) => b.amt === top);
       win = tied[Math.floor(rng(s) * tied.length)].p;
       addCash(s, win, -top, 'COE bid', ev);
-      s.players[win].coe = (s.players[win].coe || 0) + COE_PRIZE;
+      s.players[win].coeBonus = (s.players[win].coeBonus || 0) + COE_PRIZE;
       stat(s, win).coe = (stat(s, win).coe || 0) + top;
     }
     ev.push({ t: 'coeReveal', bids, winner: win, amt: top, prize: COE_PRIZE, tie: top > 0 && bids.filter((b) => b.amt === top).length > 1 });
@@ -447,8 +448,9 @@ var Huat = (() => {
   //   bank's own number is closest the pool rolls over, like Toto. The bank only adds $200k to start each pool.
   const SPIN_BETS = [200, 400, 800], SPIN_MAX = 3, POT_START = 1500, POT_CAP = 4000, BIG_MAX = 1, BIG_LIMIT = 2000;
   const REELS = ['eight', 'durian', 'angbao', 'orange', 'kopi'];
-  const SPIN_PAYS = [{ sym: 1, x: 4, odds: 0.04 }, { sym: 2, x: 2, odds: 0.10 }, { sym: 3, x: 1.5, odds: 0.24 }];
-  const KOPI_ODDS = 0.08; // three kopi: a free Pick 1 of 2 roll
+  // 2.3: three kopi give your bet back (it used to be a free Pick 1 of 2 roll, which is gone).
+  const SPIN_PAYS = [{ sym: 1, x: 4, odds: 0.04 }, { sym: 2, x: 2, odds: 0.10 }, { sym: 3, x: 1.5, odds: 0.20 }, { sym: 4, x: 1, odds: 0.04 }];
+  const KOPI_ODDS = 0; // kept for older code paths
   const POT_FEED = 0.3; // share of a losing bet that goes into the pot
   const potShare = (bet) => bet / SPIN_BETS[SPIN_BETS.length - 1]; // $800k takes the whole pot, $400k half
   const r10 = (x) => Math.round(x / 10) * 10;
@@ -482,7 +484,6 @@ var Huat = (() => {
     if (pot >= L.mark) { sym = 0; win = r10(pot * potShare(bet)); }
     else {
       for (const o of SPIN_PAYS) { const od = o.odds * k; if (u < od) { sym = o.sym; win = bet * o.x; break; } u -= od; }
-      if (sym < 0 && u < KOPI_ODDS) { sym = 4; item = 'pick'; pl.coe = (pl.coe || 0) + 1; }
     }
     let reels = [sym, sym, sym];
     if (sym < 0) do { reels = [0, 1, 2].map(() => Math.floor(rng(s) * REELS.length)); } while (reels[0] === reels[1] && reels[1] === reels[2]);
@@ -587,11 +588,12 @@ var Huat = (() => {
   }
 
   // ---------- Pick 1 of 2 rolls (one at the start, then every second lap) ----------
-  const PICK_LAPS = 2;
+  const PICK_LAPS = 2, ROLL_TWO = false;
   function rollTwo(s) {
     const ev = [];
     const p = s.turn, pl = cur(s);
-    if (s.phase !== 'roll' || pl.jail || pl.stall || !(pl.pick2 || pl.coe > 0) || s.again) return ev;
+    // 2.3: Pick 1 of 2 rolls is gone: dice decide where you land. Kept only so an old saved choice can finish.
+    if (!ROLL_TWO || s.phase !== 'roll' || pl.jail || pl.stall || !(pl.pick2 || pl.coe > 0) || s.again) return ev;
     if (pl.coe > 0) pl.coe--; else pl.pick2 = false;
     const die = () => 1 + Math.floor(rng(s) * 6);
     const a = [die(), die()];
@@ -900,9 +902,8 @@ var Huat = (() => {
       if (ten > 0) { addCash(s, p, ten, 'Tenants', ev); stat(s, p).tenants = (stat(s, p).tenants || 0) + ten; ev.push({ t: 'tenants', p, amt: ten, text: 'Tenants pay ' + pl.name + ' ' + fmt(ten) + ' rent at Payday.' }); }
       if ((pl.sabs || []).length < SAB_MAX && (s.chaos || pw(s, p) === 'robo' || rng(s) < 0.5)) giveSab(s, p, ev); // Payday often comes with a sabotage card too
       giveItem(s, p, ev);
-      // A fresh Pick 1 of 2 every second lap: every lap let bots dodge owners' rents so often that big estates rarely paid.
       pl.laps = (pl.laps || 0) + 1;
-      if (!pl.pick2 && pl.laps % PICK_LAPS === 0) { pl.pick2 = true; ev.push({ t: 'log', text: say(pl.name, 'get') + ' a fresh Pick 1 of 2 rolls.' }); }
+      if (pl.coeBonus > 0) { pl.coeBonus--; addCash(s, p, COE_BONUS, 'COE Payday bonus', ev); ev.push({ t: 'log', text: 'COE bonus: ' + pl.name + ' gets ' + fmt(COE_BONUS) + ' extra at Payday' + (pl.coeBonus ? ' (' + pl.coeBonus + ' more to come).' : '.') }); }
     }
   }
   function sendTekong(s, p, ev) {
@@ -1554,11 +1555,6 @@ var Huat = (() => {
       const sb = botSab(s, p);
       if (sb.length) return sb;
       if (!pl.jail && (pl.item === 'taxman' || pl.item === 'shortcut')) return useItem(s);
-      if (!pl.jail && !pl.stall && (pl.pick2 || pl.coe > 0) && !s.again) {
-        let danger = 0;
-        for (let k = 2; k <= 12; k++) danger = Math.max(danger, destCost(s, p, k));
-        if (danger >= (pl.coe > 0 ? 400 : 1200)) return rollTwo(s);
-      }
       return roll(s);
     }
     if (s.phase === 'auction') return botAuction(s);
@@ -1688,7 +1684,7 @@ var Huat = (() => {
   }
 
   return {
-    SQ, N, GROUPS, NEWS_ROUNDS, tenants, stallChoice, GRAB, WAIT_PAY, coeBid, coeBidder, COE_MAX, COE_STEP, COE_PRIZE, COE_EVERY, POWERS, pw, priceFor, bailFor, aucBid, aucBidder, AUC_STEP, timeLeft, gamble, wild, SABS, SAB_MAX, giveSab, useSab, canSab, rollTwo, chooseRoll, destCost, destOf, haggle, withExtra, GROUP_SQ, MRT_COLORS, ANG, KOPI, NEWS, TEKONG, HAWKER, GOTEKONG, ANG_POOL, pickAng, ITEMS, useItem, giveItem, behind, finalRound, PAYDAY, START_CASH, BAIL, LEVEL_NAMES, MRT_RENT,
+    SQ, N, GROUPS, NEWS_ROUNDS, tenants, stallChoice, GRAB, WAIT_PAY, coeBid, coeBidder, COE_MAX, COE_STEP, COE_PRIZE, COE_BONUS, COE_EVERY, POWERS, pw, priceFor, bailFor, aucBid, aucBidder, AUC_STEP, timeLeft, gamble, wild, SABS, SAB_MAX, giveSab, useSab, canSab, rollTwo, chooseRoll, destCost, destOf, haggle, withExtra, GROUP_SQ, MRT_COLORS, ANG, KOPI, NEWS, TEKONG, HAWKER, GOTEKONG, ANG_POOL, pickAng, ITEMS, useItem, giveItem, behind, finalRound, PAYDAY, START_CASH, BAIL, LEVEL_NAMES, MRT_RENT,
     SPIN_BETS, SPIN_PAYS, KOPI_ODDS, REELS, BIG_MAX, BIG_LIMIT, SPIN_MAX, POT_START, POT_CAP, POT_FEED, potShare, kindness, canSpin, spin, goBig, FOUR_PRICE, FOUR_EVERY, FOUR_SEED, fourPool, fourOff, fourLeft, canFour, buyFour,
     dangers, rentDue, rentPain, bestMoments, completesFor, finalLen, lastRound, ODDS, HUAT_MULT, luckOpen,
     PICK_LAPS, newGame, propose, answerProposal, counterProposal, COUNTER_ASKS, roll, buy, decline, endTurn, build, sell, mortgage, unmortgage, jailPay, jailCard, payDebt, giveUp, autoRaise,

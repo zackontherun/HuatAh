@@ -14,6 +14,17 @@ Tick **Steady rent** in Custom Game for a 10- or 25-round game. Leave it off for
 
 Each round ends with a bank payment to every player for their unmortgaged homes. The payment is based on list price, rounded to the nearest $10k per home. A single property earns 1%, a complete set earns 2%, one to four storeys earn 3–6%, and a tower earns 8%. Buildings of three storeys or more charge about 35% less landing rent. News and Huat Hour (the last 3 rounds, 1.5x) affect landing rent only.
 
+## What's new in 2.3
+
+- **Pick 1 of 2 rolls is gone.** Dice decide where you land; buying, building, trading and bidding decide the rest. Owned places now get landed on as often as chance says (it was about 11% less, because bots used the pick to dodge rent).
+- **COE bidding war prize:** $1M extra at each of your next 2 Paydays.
+- **Jackpot machine:** three kopi give your bet back. A spin pays back about 95% for a player in the middle, 79% for the leader and 112% for the player in last.
+- In bot tests, a careful player beats three careless ones about 60% of the time in a 15-round game and 72% in 25 rounds (a fair share is 25%).
+
+## What's new in 2.2
+
+- Player cards show cash first, worth smaller. The jackpot sign sits beside Round. Haggle on a bot's deal once. Dice no longer re-spin; sound comes back after switching apps; error reports name where it broke.
+
 ## What's new in 2.1
 
 - **The scoreboard shows worth**, the number players are ranked by, instead of cash. Cash still shows beside it when it falls under $1M.
@@ -124,7 +135,6 @@ Each round ends with a bank payment to every player for their unmortgaged homes.
 ## What's new in 1.3
 
 - **Haggle with bots:** when a bot names a price, pay it, offer less, or walk away. Offer less and the bot may take it, or come back with a final middle price.
-- **Pick 1 of 2 rolls:** once every lap, roll twice and choose where to land. It comes back each time you pass Payday.
 - **Sabotage cards:** from Payday, Kopi Talk and Ang Bao. Complain to MP (no rent for a round), MRT Breakdown (cancel a roll), Report to IRAS (tax the richest), Call Your Father ($1M bailout) and Mother's Slipper (blocks the next one played on you). Hold up to 2.
 - **Faces that react:** characters pop a face when they buy, pay big rent, collect, get sabotaged or someone goes bankrupt.
 
