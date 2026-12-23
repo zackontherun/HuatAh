@@ -276,3 +276,21 @@ test('2.0 jackpot and 4D: spin, choose, and buy a number from the sheet', async 
   assert.deepStrictEqual(errors, []);
   await win.happyDOM.close();
 });
+
+test('2.3.1 the Who\'s playing sheet shows each character and power once at the start', async () => {
+  const { win, doc, errors } = await boot(390, 844, { len: 10, ballot: true, tut: 1 });
+  try {
+    doc.querySelector('#setup #go').click(); await sleep(5);
+    const s = win.__huat.S;
+    assert.ok(s.powers, 'powers are on by default');
+    doc.querySelector('#modal.show .sheet.ballot #ok').click(); await sleep(5);
+    const meet = doc.querySelector('#modal.show .sheet.meet');
+    assert.ok(meet, 'Who\'s playing sheet shows after the ballot');
+    assert.strictEqual(meet.querySelectorAll('.li').length, s.players.length);
+    assert.match(meet.textContent, /Every character has a power/);
+    meet.querySelector('#ok').click(); await sleep(5);
+    assert.ok(s.metShown);
+    assert.ok(!doc.querySelector('#modal.show .sheet.meet'), 'it closes and does not come back');
+    assert.deepStrictEqual(errors, []);
+  } finally { await win.happyDOM.close(); }
+});

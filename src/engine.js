@@ -56,7 +56,7 @@ var Huat = (() => {
   // Power-ups: one held at a time, handed out when passing Payday. Players further behind get better odds of the Taxman.
   const ITEMS = {
     shortcut: { name: 'Grab Shortcut', text: 'Move 3 extra steps on your next roll.' },
-    shield: { name: 'Rent Shield', text: 'Skip paying the next rent you owe. Works by itself.' },
+    shield: { name: 'Rent Shield', text: 'Covers up to $1.5M of the next rent you owe. Works by itself.' },
     taxman: { name: 'Taxman Visit', text: 'The richest other player pays you up to $1M.' },
   };
   // Sabotage cards: hold up to 2. Kopi Talk and Ang Bao can give you one.
@@ -77,19 +77,22 @@ var Huat = (() => {
     { key: 'otter', name: 'Otter Family', text: 'Starts with Mother\'s Slipper to block a sabotage.' },
     { key: 'crab', name: 'Hard Bargainer', text: 'Bots ask 25% less in deals and haggle easier.' },
     { key: 'ang', name: 'Lucky Hands', text: 'Hawker ang baos pay 50% more.' },
-    { key: 'mrt', name: 'Line Master', text: 'MRT lines collect 50% more rent.' },
+    { key: 'mrt', name: 'Line Master', text: 'MRT lines collect 30% more rent.' },
     { key: 'lion', name: 'Roar Discount', text: 'Buys property 5% cheaper.' },
     { key: 'cat', name: 'Too Cool', text: 'Pays 15% less rent.' },
     { key: 'robo', name: 'Calculated', text: 'Always gets a sabotage card at Payday.' },
     { key: 'kaya', name: 'Soft-Boiled', text: 'Books out of Tekong for half price.' },
     { key: 'boba', name: 'Full Hustle', text: 'Payday pays $150k extra.' },
-    { key: 'chope', name: 'Chope Master', text: 'Pays 10% less for auction wins.' },
+    { key: 'chope', name: 'Chope Master', text: 'Pays 15% less for auction wins.' },
   ];
   const AUC_STEP = 100;
   const pw = (s, p) => (s.powers && p >= 0 && s.players[p] && POWERS[s.players[p].token] ? POWERS[s.players[p].token].key : '');
   const priceFor = (s, p, i) => (pw(s, p) === 'lion' ? Math.round(SQ[i].price * 0.95 / 10) * 10 : SQ[i].price);
   const bailFor = (s, p) => (pw(s, p) === 'kaya' ? BAIL / 2 : BAIL);
   const SHORTCUT = 3, TAXMAN = 1000, BOBA_BONUS = 150;
+  // 2.3.1 balance: later seats start with a little more (the first player won 29% of 4-player games),
+  // and a Rent Shield covers up to $1.5M (it used to cover any rent, $1.8M a time on average).
+  const SEAT_BONUS = +((typeof process !== 'undefined' && process.env && process.env.SEAT_BONUS) || 250), SHIELD_MAX = 1500;
   const PAYDAY = 2000, START_CASH = 15000, BAIL = 500;
   const RENT_MULT = [1, 2, 6, 18, 45, 65, 85]; // [base, full set, 1..4 storeys, tower]
   const MRT_RENT = [0, 250, 500, 1000, 2000];
@@ -222,7 +225,7 @@ var Huat = (() => {
       seed: (seed == null ? (Date.now() ^ (Math.random() * 1e9)) : seed) | 0,
       players: cfg.players.map((p, i) => ({
         id: i, name: p.name, kind: p.kind, token: p.token, color: p.color,
-        cash: START_CASH, pos: 0, jail: false, jailTurns: 0, free: 0, out: false, doubles: 0, sabs: [], pick2: false, spins: 1, luckOn: false,
+        cash: START_CASH + i * SEAT_BONUS, pos: 0, jail: false, jailTurns: 0, free: 0, out: false, doubles: 0, sabs: [], pick2: false, spins: 1, luckOn: false,
       })),
       own: Array(N).fill(-1), lvl: Array(N).fill(0), mort: Array(N).fill(false),
       turn: 0, phase: 'roll', round: 1, maxRounds: cfg.maxRounds || 0, botStyle: cfg.botStyle || 'kiasu',
@@ -737,7 +740,7 @@ var Huat = (() => {
     if (finalRound(s)) r = Math.round(r * HUAT_MULT / 10) * 10;
     const o = s.own[i], k = pw(s, o);
     if (k === 'durian') r = Math.round(r * 1.1 / 10) * 10;
-    if (k === 'mrt' && SQ[i].type === 'mrt') r = Math.round(r * 1.5 / 10) * 10;
+    if (k === 'mrt' && SQ[i].type === 'mrt') r = Math.round(r * 1.3 / 10) * 10;
     return r;
   }
   const LEASE_PERCENT = [1, 2, 3, 4, 5, 6, 8];
@@ -926,11 +929,14 @@ var Huat = (() => {
       if (s.mort[q.i]) { ev.push({ t: 'log', text: q.name + ' is mortgaged. No rent.', noRent: q.i }); return; }
       if (s.cb === s.round) { ev.push({ t: 'log', text: 'Circuit breaker: no rent this round. Phew!', noRent: q.i }); return; }
       if (s.players[o].rentOff >= s.round) { ev.push({ t: 'rentOff', p, to: o, i: q.i, text: possessive(s.players[o].name) + ' tenants complained to the MP. No rent here this round!' }); return; }
-      const rent = rentDue(s, p, q.i, s.dice[0] + s.dice[1], mult);
-      if (pl.item === 'shield' && rent > 0) {
+      const rentAll = rentDue(s, p, q.i, s.dice[0] + s.dice[1], mult);
+      let rent = rentAll;
+      if (pl.item === 'shield' && rentAll > 0) {
         pl.item = null;
-        ev.push({ t: 'shield', p, to: o, i: q.i, amt: rent });
-        return;
+        const saved = Math.min(rentAll, SHIELD_MAX);
+        ev.push({ t: 'shield', p, to: o, i: q.i, amt: saved, part: saved < rentAll });
+        rent = rentAll - saved;
+        if (rent <= 0) return;
       }
       const pain = rentPain(s, p, rent);
       ev.push({ t: 'rent', p, to: o, i: q.i, amt: rent, final: finalRound(s), pain });
@@ -1233,7 +1239,7 @@ var Huat = (() => {
     const a = s.auc; s.auc = null; s.phase = 'end';
     if (a.lead < 0) { ev.push({ t: 'aucEnd', i: a.i, p: -1 }); return; }
     const p = a.lead, q = SQ[a.i];
-    const pay = pw(s, p) === 'chope' ? Math.round(a.bid * 0.9 / 10) * 10 : a.bid;
+    const pay = pw(s, p) === 'chope' ? Math.round(a.bid * 0.85 / 10) * 10 : a.bid;
     addCash(s, p, -pay, 'Auction: ' + q.name, ev);
     s.own[a.i] = p;
     stat(s, p).bought++;
@@ -1687,7 +1693,7 @@ var Huat = (() => {
     SQ, N, GROUPS, NEWS_ROUNDS, tenants, stallChoice, GRAB, WAIT_PAY, coeBid, coeBidder, COE_MAX, COE_STEP, COE_PRIZE, COE_BONUS, COE_EVERY, POWERS, pw, priceFor, bailFor, aucBid, aucBidder, AUC_STEP, timeLeft, gamble, wild, SABS, SAB_MAX, giveSab, useSab, canSab, rollTwo, chooseRoll, destCost, destOf, haggle, withExtra, GROUP_SQ, MRT_COLORS, ANG, KOPI, NEWS, TEKONG, HAWKER, GOTEKONG, ANG_POOL, pickAng, ITEMS, useItem, giveItem, behind, finalRound, PAYDAY, START_CASH, BAIL, LEVEL_NAMES, MRT_RENT,
     SPIN_BETS, SPIN_PAYS, KOPI_ODDS, REELS, BIG_MAX, BIG_LIMIT, SPIN_MAX, POT_START, POT_CAP, POT_FEED, potShare, kindness, canSpin, spin, goBig, FOUR_PRICE, FOUR_EVERY, FOUR_SEED, fourPool, fourOff, fourLeft, canFour, buyFour,
     dangers, rentDue, rentPain, bestMoments, completesFor, finalLen, lastRound, ODDS, HUAT_MULT, luckOpen,
-    PICK_LAPS, newGame, propose, answerProposal, counterProposal, COUNTER_ASKS, roll, buy, decline, endTurn, build, sell, mortgage, unmortgage, jailPay, jailCard, payDebt, giveUp, autoRaise,
+    PICK_LAPS, SEAT_BONUS, SHIELD_MAX, newGame, propose, answerProposal, counterProposal, COUNTER_ASKS, roll, buy, decline, endTurn, build, sell, mortgage, unmortgage, jailPay, jailCard, payDebt, giveUp, autoRaise,
     applyTrade, tradeValid, botJudge, botStep, rentFor, canBuild, canSell, canMortgage, canUnmortgage, mortValue, unmortCost,
     setPlan, buildSet, landingRent, deedRent, income, lease, say, netWorth, liquidValue, groupOwned, fmt, BUYABLE, alive, finish,
   };

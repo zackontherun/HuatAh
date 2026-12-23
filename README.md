@@ -14,6 +14,14 @@ Tick **Steady rent** in Custom Game for a 10- or 25-round game. Leave it off for
 
 Each round ends with a bank payment to every player for their unmortgaged homes. The payment is based on list price, rounded to the nearest $10k per home. A single property earns 1%, a complete set earns 2%, one to four storeys earn 3–6%, and a tower earns 8%. Buildings of three storeys or more charge about 35% less landing rent. News and Huat Hour (the last 3 rounds, 1.5x) affect landing rent only.
 
+## What's new in 2.3.1
+
+- Who's playing: when a game starts, a sheet shows every player's character and its power.
+- Fairer seats: later seats start with $250k more each, since going first was an edge (the first seat won 29% of bot games, now about 25%).
+- Rent Shield covers up to $1.5M of one rent bill, not the whole bill.
+- Line Master's MRT lines collect 30% more rent; Chope Master pays 15% less at auctions.
+- Landscape phones: the news line no longer runs into the turn message.
+
 ## What's new in 2.3
 
 - **Pick 1 of 2 rolls is gone.** Dice decide where you land; buying, building, trading and bidding decide the rest. Owned places now get landed on as often as chance says (it was about 11% less, because bots used the pick to dodge rent).

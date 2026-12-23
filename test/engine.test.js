@@ -90,7 +90,7 @@ test('buy, set bonus, rent paid', () => {
   const ev = H.roll(s, [1, 2]); // lands on 1 Jurong West
   const rent = H.SQ[1].rents[1];
   assert.ok(ev.some((e) => e.t === 'rent' && e.amt === rent));
-  assert.strictEqual(s.players[1].cash, H.START_CASH + H.PAYDAY - rent);
+  assert.strictEqual(s.players[1].cash, H.START_CASH + H.SEAT_BONUS + H.PAYDAY - rent);
   assert.strictEqual(s.players[0].cash, H.START_CASH + rent);
 });
 
@@ -386,15 +386,15 @@ test('BTO Ballot gives everyone 2 homes in different districts, same net worth, 
         assert.strictEqual(pair.length, 2);
         assert.notStrictEqual(H.SQ[pair[0]].group, H.SQ[pair[1]].group);
         pair.forEach((i) => assert.strictEqual(s.own[i], k));
-        assert.strictEqual(s.players[k].cash, H.START_CASH - H.SQ[pair[0]].price - H.SQ[pair[1]].price);
+        assert.strictEqual(s.players[k].cash, H.START_CASH + k * H.SEAT_BONUS - H.SQ[pair[0]].price - H.SQ[pair[1]].price);
       });
-      nw.forEach((v) => assert.strictEqual(v, nw[0], 'equal net worth'));
+      nw.forEach((v, k) => assert.strictEqual(v, nw[0] + k * H.SEAT_BONUS, 'equal net worth apart from the seat bonus'));
       for (const g of Object.keys(H.GROUP_SQ)) s.players.forEach((p, k) => assert.ok(!H.groupOwned(s, g, k), 'no set at start'));
       invariants(s);
     }
   }
   const off = H.newGame(cfg(3, 'bot', 10), 5);
-  assert.ok(!off.ballot && off.players.every((p) => p.cash === H.START_CASH));
+  assert.ok(!off.ballot && off.players.every((p, k) => p.cash === H.START_CASH + k * H.SEAT_BONUS));
 });
 
 test('bots value sets less as the game runs out', () => {
@@ -607,18 +607,18 @@ test('1.4 character powers each do what they say', () => {
   // Lucky Ang Bao (4): hawker pays 50% more
   s = mk([4, 1]); s.phase = 'pick'; s.pick = { p: 0, prizes: [500, 800, 1000] }; const a0 = s.players[0].cash; H.pickAng(s, 0);
   assert.strictEqual(s.players[0].cash, a0 + 750);
-  // MRT Mo (5): MRT rent +50%
+  // MRT Mo (5): MRT rent +30% (2.3.1)
   s = mk([1, 5]); const m = H.SQ.find((x) => x.type === 'mrt').i; s.own[m] = 1;
-  assert.strictEqual(H.landingRent(s, m, 7), Math.round(H.MRT_RENT[1] * 1.5 / 10) * 10);
+  assert.strictEqual(H.landingRent(s, m, 7), Math.round(H.MRT_RENT[1] * 1.3 / 10) * 10);
   // Chilli Crabby (3): bots ask 25% less
   s = mk([3, 1]); s.players[1].kind = 'bot'; s.own[1] = 1;
   const o = { from: 0, to: 1, give: [], get: [1], cashGive: 0, cashGet: 0 };
   const crabAsk = H.botJudge(s, o).ask; s.powers = false; const plainAsk = H.botJudge(s, o).ask;
   assert.ok(crabAsk < plainAsk, crabAsk + ' < ' + plainAsk);
-  // Chope Tissue (11) pays 10% less for an auction win
+  // Chope Tissue (11) pays 15% less for an auction win (2.3.1)
   s = mk([1, 11], { auctions: true }); H.roll(s, [1, 2]); H.decline(s); const ch = s.players[1].cash;
   H.aucBid(s, 1000); H.aucBid(s, 0);
-  assert.strictEqual(s.players[1].cash, ch - 900);
+  assert.strictEqual(s.players[1].cash, ch - 850);
   // powers off: nothing changes
   s = mk([6, 1]); s.powers = false; H.roll(s, [1, 2]); const p0 = s.players[0].cash; const qq = H.SQ[s.players[0].pos]; H.buy(s);
   assert.strictEqual(s.players[0].cash, p0 - qq.price);
