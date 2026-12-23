@@ -850,6 +850,12 @@ button.online.pass{background:#fffaf0;border-color:#e8cf8f;color:#5a2a00}
 #mid.port .pl .nm,#mid.tight .pl .nm,#mid:not(.port) .pl .nm{max-width:none}
 #mid.port .pl .worth,#mid:not(.port) .pl .worth{font-size:10px;letter-spacing:0}
 #mid.tight .pl .worth{font-size:9px}
+
+/* phone cards are about 80px of text wide: keep the name and its status icons on one line, and leave
+   the sabotage count for the tap-a-card details */
+#mid.port .pl .nm{font-size:10px;gap:2px}
+#mid.port .pl .nm .ic{font-size:9px}
+#mid.port .pl .ic.sab{display:none}
 </style>
 </head>
 <body>

@@ -575,7 +575,8 @@ function spotlight(k) {
   board.classList.add('spot');
   mine.forEach((q) => { const c = $('#c' + q.i); if (c) c.classList.add('pick'); });
   const pl = $('#pl' + k); if (pl) pl.classList.add('pick');
-  const pwr = ' Worth ' + fmt(H.netWorth(S, k)) + '.' + (S.powers && H.POWERS[S.players[k].token] ? ' Power: ' + H.POWERS[S.players[k].token].text : '');
+  const sabN = (S.players[k].sabs || []).length;
+  const pwr = ' Cash ' + fmt(S.players[k].cash) + ', worth ' + fmt(H.netWorth(S, k)) + '.' + (sabN ? ' Holds ' + sabN + ' sabotage card' + (sabN > 1 ? 's' : '') + '.' : '') + (S.powers && H.POWERS[S.players[k].token] ? ' Power: ' + H.POWERS[S.players[k].token].text : '');
   msg((mine.length ? H.say(S.players[k].name, 'own') + ' ' + mine.length + ' ' + (mine.length === 1 ? 'property' : 'properties') + '.' : H.say(S.players[k].name, 'own') + ' nothing yet.') + pwr);
   Snd.click();
   spotT = setTimeout(off, 5000);
