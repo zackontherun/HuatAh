@@ -840,7 +840,7 @@ button.online.pass{background:#fffaf0;border-color:#e8cf8f;color:#5a2a00}
 #mid.port #tools{flex-wrap:nowrap}
 .pl .worth .wv{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .pl .nm .ic{flex:none;font:800 10px/1 Nunito,sans-serif;color:#5a4636;letter-spacing:-.3px}
-.pl .nm .ic.sab{font-size:9.5px}
+.pl .ic.sab{flex:none;font:800 9.5px/1 Nunito,sans-serif;color:#5a4636;margin-left:auto;padding-left:3px}
 .pl .worth .tag{flex:none;margin-left:0;font:800 9px/1.15 Nunito,sans-serif;padding:0 3px;border-radius:5px}
 #tools #potSign .pi{display:none;width:16px;height:16px;flex:none}#tools #potSign .pi svg{width:100%;height:100%;display:block}
 #mid.port #tools #potSign small{display:none}#mid.port #tools #potSign .pi{display:block}
@@ -3216,10 +3216,11 @@ function renderPlayers() {
     const tags = p.out ? '' : (p.jail ? '<span class="ic" title="In Tekong">🪖</span>' : '')
       + (p.rentOff >= S.round ? '<span class="ic" title="No rent this round">🚫</span>' : '') + (p.stall ? '<span class="ic" title="MRT breakdown">🚇</span>' : '')
       + (p.item ? `<span class="ic" title="${ITEM_SHORT[p.item]}">${ITEM_ICON[p.item]}</span>` : '')
-      + (p.sabs && p.sabs.length ? `<span class="ic sab" title="Sabotage cards">✋${p.sabs.length}</span>` : '');
+;
+    const sab = p.out || !(p.sabs && p.sabs.length) ? '' : `<span class="ic sab" title="Sabotage cards">✋${p.sabs.length}</span>`;
     const w1 = worth >= 10000 ? '$' + (worth / 1000).toFixed(1) + 'M' : fmt(worth);
     return `<div class="pl${k === S.turn && S.phase !== 'over' ? ' on' : ''}${k === spotK ? ' pick' : ''}${p.out ? ' out' : ''}" id="pl${k}" style="--pc:${p.color}"><div class="tk">${Art.token(p.token)}${p.out ? '' : `<span class="rk r${rk[k]}">${ORD[rk[k]]}</span>`}</div><div class="plb"><div class="nm"><span class="nmT">${esc(p.name)}</span>${tags}</div>`
-      + (p.out ? '<div class="cash">Bankrupt</div>' : `<div class="cash${cash < 500 ? ' low' : ''}">${fmt(cash)}<small> cash</small></div><div class="worth"><span class="wv">Worth ${w1}</span></div>`)
+      + (p.out ? '<div class="cash">Bankrupt</div>' : `<div class="cash${cash < 500 ? ' low' : ''}">${fmt(cash)}<small> cash</small></div><div class="worth"><span class="wv">Worth ${w1}</span>${sab}</div>`)
       + '</div></div>';
   }).join('');
   const who = $('#msg .who');
