@@ -822,69 +822,104 @@ const luckGame = (n = 4, extra = {}) => H.newGame({ players: Array.from({ length
 // Tries seeds until `ok` likes the events; the winning seed's state and events come back.
 const seek = (make, run, ok) => { for (let k = 1; k < 60000; k++) { const s = make(); s.seed = k * 31; const ev = run(s); if (ok(ev, s)) return { s, ev }; } throw new Error('no seed found'); };
 
-test('1.9 jackpot: a spin costs the bet and a token, and half of a lost bet feeds the pot', () => {
-  const { s, ev } = seek(luckGame, (g) => H.spin(g, 1000), (e) => e.find((x) => x.t === 'spin').win === 0);
-  assert.strictEqual(s.players[0].cash, H.START_CASH - 1000);
+test('2.0 jackpot: a spin costs the bet and a token, and part of a lost bet feeds the pot', () => {
+  const { s, ev } = seek(luckGame, (g) => H.spin(g, 400), (e) => { const x = e.find((q) => q.t === 'spin'); return !x.win && !x.item; });
+  assert.strictEqual(s.players[0].cash, H.START_CASH - 400);
   assert.strictEqual(s.players[0].spins, 0);
-  assert.strictEqual(s.luck.pot, 5500);
+  assert.strictEqual(s.luck.pot, H.POT_START + 400 * H.POT_FEED);
   assert.strictEqual(s.phase, 'roll');
   const r = ev.find((x) => x.t === 'spin').reels;
   assert.ok(!(r[0] === r[1] && r[1] === r[2]), 'a losing spin never shows three of a kind');
-  assert.deepStrictEqual(H.spin(s, 1000), [], 'no token, no spin');
+  assert.deepStrictEqual(H.spin(s, 400), [], 'no token, no spin');
 });
 
-test('1.9 jackpot: 8 8 8 wins the pot, going home pays it, and the pot starts again', () => {
-  const { s, ev } = seek(() => { const g = luckGame(); g.luck.pot = 9000; return g; }, (g) => H.spin(g, 2000), (e) => e.find((x) => x.t === 'spin').jackpot);
-  assert.deepStrictEqual(ev.find((x) => x.t === 'spin').reels, [0, 0, 0]);
-  assert.strictEqual(s.phase, 'big');
-  assert.deepStrictEqual(H.endTurn(s), [], 'the choice comes first');
-  H.goBig(s, false);
-  assert.strictEqual(s.players[0].cash, H.START_CASH - 2000 + 9000);
-  assert.strictEqual(s.luck.pot, 5000);
-  assert.strictEqual(s.phase, 'roll');
-  assert.strictEqual(H.bestMoments(s)[0].kind, 'jackpot');
+test('2.0 jackpot: the pot drops before its cap, pays by bet size, never goes big, and starts again', () => {
+  const g = luckGame(); g.luck.pot = H.POT_CAP; g.luck.mark = H.POT_CAP;
+  const ev = H.spin(g, H.SPIN_BETS[1]);
+  const sp = ev.find((x) => x.t === 'spin');
+  assert.ok(sp.jackpot, 'at the cap the pot always drops');
+  assert.deepStrictEqual(sp.reels, [0, 0, 0]);
+  assert.strictEqual(sp.win, H.POT_CAP / 2, 'half bet takes half the pot');
+  assert.strictEqual(g.phase, 'roll', 'no go big on a jackpot');
+  assert.strictEqual(g.players[0].cash, H.START_CASH - H.SPIN_BETS[1] + H.POT_CAP / 2);
+  assert.strictEqual(g.luck.pot, Math.max(H.POT_START, H.POT_CAP / 2));
+  assert.ok(g.luck.mark >= g.luck.pot && g.luck.mark <= H.POT_CAP);
+  assert.strictEqual(H.bestMoments(g)[0].kind, 'jackpot');
+  const full = luckGame(); full.luck.pot = 3000; full.luck.mark = 2500;
+  assert.strictEqual(H.spin(full, H.SPIN_BETS[2]).find((x) => x.t === 'spin').win, 3000, 'the top bet takes all of it');
+  // tax and losing bets never push it past the cap
+  const c = luckGame(); c.luck.pot = H.POT_CAP - 10; c.luck.mark = H.POT_CAP;
+  for (let k = 1; k < 400 && c.players[0].spins >= 0; k++) { c.seed = k; c.players[0].spins = 1; c.phase = 'roll'; c.big = null; H.spin(c, 200); assert.ok(c.luck.pot <= H.POT_CAP); }
 });
 
-test('1.9 go big: a win doubles, three doubles pay out by themselves, a loss pays nothing', () => {
-  const won = () => { const g = luckGame(); g.phase = 'big'; g.big = { p: 0, win: 2000, n: 0, bet: 1000, pot: 0, back: 'end' }; return g; };
-  const all = seek(won, (g) => [H.goBig(g, true), H.goBig(g, true), H.goBig(g, true)].flat(), (e) => e.some((x) => x.t === 'bigHome'));
-  assert.strictEqual(all.s.players[0].cash, H.START_CASH + 16000);
-  assert.strictEqual(all.s.phase, 'end');
+test('2.0 jackpot: the machine is kinder to the player in last place', () => {
+  const g = luckGame(); g.players[0].cash = 1000; g.players[1].cash = 40000;
+  assert.ok(H.kindness(g, 0) > 1 && H.kindness(g, 1) < 1 && H.kindness(g, 2) === 1);
+  let lastWins = 0, leadWins = 0;
+  for (let k = 1; k <= 3000; k++) {
+    const a = luckGame(); a.seed = k; a.players[0].cash = 1000; a.players[1].cash = 40000; a.luck.mark = H.POT_CAP;
+    if (H.spin(a, 200).find((x) => x.t === 'spin').win) lastWins++;
+    const b = luckGame(); b.seed = k; b.players[0].cash = 40000; b.luck.mark = H.POT_CAP;
+    if (H.spin(b, 200).find((x) => x.t === 'spin').win) leadWins++;
+  }
+  assert.ok(lastWins > leadWins * 1.6, lastWins + ' vs ' + leadWins);
+});
+
+test('2.0 go big: one even flip on wins up to the limit; bigger wins pay at once', () => {
+  const won = () => { const g = luckGame(); g.phase = 'big'; g.big = { p: 0, win: 800, n: 0, bet: 400, pot: 0, back: 'end' }; return g; };
+  const up = seek(won, (g) => H.goBig(g, true), (e) => e.some((x) => x.t === 'bigFlip' && x.won));
+  assert.strictEqual(up.s.players[0].cash, H.START_CASH + 1600);
+  assert.strictEqual(up.s.phase, 'end', 'one flip only');
   const lost = seek(won, (g) => H.goBig(g, true), (e) => !e[0].won);
   assert.strictEqual(lost.s.players[0].cash, H.START_CASH);
   assert.strictEqual(lost.s.big, null);
-  const pot = seek(() => { const g = won(); g.big.pot = 9000; g.big.win = 9000; return g; }, (g) => H.goBig(g, true), (e) => !e[0].won);
-  assert.strictEqual(pot.s.luck.pot, 9000, 'a lost jackpot goes back in the pot');
+  const big = seek(() => { const g = luckGame(); g.luck.mark = H.POT_CAP; return g; }, (g) => H.spin(g, 800), (e) => e.find((x) => x.t === 'spin').win > H.BIG_LIMIT);
+  assert.strictEqual(big.s.phase, 'roll', 'a win over the limit is paid straight away');
+  assert.ok(big.ev.some((x) => x.t === 'bigHome'));
 });
 
-test('1.9 jackpot: Payday gives a spin up to 3, tax feeds the pot, Tekong and bad bets are refused', () => {
+test('2.0 jackpot: three kopi give a free Pick 1 of 2 roll', () => {
+  const { s, ev } = seek(() => { const g = luckGame(); g.luck.mark = H.POT_CAP; return g; }, (g) => H.spin(g, 200), (e) => e.find((x) => x.t === 'spin').item === 'pick');
+  assert.deepStrictEqual(ev.find((x) => x.t === 'spin').reels, [4, 4, 4]);
+  assert.strictEqual(s.players[0].coe, 1);
+});
+
+test('2.0 jackpot: Payday gives a spin up to 3, tax feeds the pot, Tekong and bad bets are refused', () => {
   const s = luckGame();
-  s.players[0].jail = true; assert.deepStrictEqual(H.spin(s, 500), []);
+  s.players[0].jail = true; assert.deepStrictEqual(H.spin(s, 200), []);
   s.players[0].jail = false; assert.deepStrictEqual(H.spin(s, 750), []);
-  s.players[0].cash = 400; assert.deepStrictEqual(H.spin(s, 500), []);
+  s.players[0].cash = 100; assert.deepStrictEqual(H.spin(s, 200), []);
   const lap = seek(() => { const g = luckGame(); g.players[0].pos = 34; g.players[0].spins = 1; return g; }, (g) => H.roll(g), (e, g) => g.players[0].spins === 2);
   assert.ok(lap.ev.some((x) => x.payday && /jackpot spin/.test(x.sub)));
   const tax = seek(luckGame, (g) => H.roll(g), (e, g) => g.players[0].pos === 4);
-  assert.strictEqual(tax.s.luck.pot, 5900);
+  assert.ok(tax.s.luck.pot > H.POT_START && tax.s.luck.pot < H.POT_START + 900, 'part of GST feeds the pot: ' + tax.s.luck.pot);
 });
 
-test('1.9 4D: one ticket a draw, digits count in place, the last draw comes before the results', () => {
-  assert.strictEqual(H.fourMatch('1234', '1934'), 3);
-  assert.strictEqual(H.fourMatch('1234', '4321'), 0);
+test('2.0 4D pool: tickets fill the pool, the closest number takes it, the bank can roll it over', () => {
+  assert.strictEqual(H.fourOff('0010', '9990'), 20, '9999 sits next to 0000');
   const s = luckGame();
   assert.deepStrictEqual(H.buyFour(s, '12a4'), []);
   assert.strictEqual(H.buyFour(s, '0088').length, 2);
   assert.strictEqual(s.players[0].cash, H.START_CASH - H.FOUR_PRICE);
+  assert.strictEqual(H.fourPool(s), H.FOUR_SEED + H.FOUR_PRICE);
   assert.deepStrictEqual(H.buyFour(s, '1111'), [], 'one ticket per draw');
   assert.strictEqual(H.fourLeft(s), 3);
-  s.round = 3; s.turn = 3; s.phase = 'end';
-  const d = H.endTurn(s).find((e) => e.t === 'fourDraw');
-  assert.strictEqual(d.nums.length, 3);
-  assert.strictEqual(d.res[0].win, H.FOUR_PAYS[Math.max(...d.nums.map((n) => H.fourMatch('0088', n)))] || 0);
-  assert.deepStrictEqual(s.luck.tix, {});
-  s.round = 15; s.turn = 3; s.phase = 'end'; s.luck.tix = { 0: '1234' };
-  const ev = H.endTurn(s).map((e) => e.t);
-  assert.ok(ev.indexOf('fourDraw') >= 0 && ev.indexOf('fourDraw') < ev.indexOf('over'));
+  let paid = 0, rolled = 0;
+  for (let k = 1; k <= 400 && !(paid && rolled); k++) {
+    const g = luckGame(); g.seed = k * 17; g.luck.tix = { 0: '0088', 1: '5000' }; g.luck.pool = 900; g.round = 3; g.turn = 3; g.phase = 'end';
+    const d = H.endTurn(g).find((e) => e.t === 'fourDraw');
+    const best = Math.min(...d.res.map((r) => r.off));
+    if (d.rolled) { rolled++; assert.ok(d.houseOff < best); assert.strictEqual(H.fourPool(g), 900); assert.ok(d.res.every((r) => !r.win)); }
+    else { paid++; const w = d.res.filter((r) => r.win); assert.ok(w.every((r) => r.off === best)); assert.strictEqual(w.reduce((a, r) => a + r.win, 0), 900 - (900 % (10 * w.length))); assert.strictEqual(H.fourPool(g), H.FOUR_SEED); }
+    assert.deepStrictEqual(g.luck.tix, {});
+  }
+  assert.ok(paid && rolled, 'saw a pay-out and a roll-over');
+  const t = luckGame(); t.round = 15; t.turn = 3; t.phase = 'end'; t.luck.tix = { 0: '1234' };
+  const ev = H.endTurn(t);
+  const last = ev.find((e) => e.t === 'fourDraw');
+  assert.ok(last && !last.rolled && last.res[0].win > 0, 'the last draw always pays the closest ticket');
+  const ts = ev.map((e) => e.t);
+  assert.ok(ts.indexOf('fourDraw') < ts.indexOf('over'));
 });
 
 test('1.9 luck can be switched off, and saved games from before it still play on', () => {

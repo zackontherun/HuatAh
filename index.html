@@ -798,6 +798,7 @@ button.online.pass{background:#fffaf0;border-color:#e8cf8f;color:#5a2a00}
 .tk4 .tk{width:30px;height:30px;flex:none}.tk4 .tk svg{width:100%;height:100%}
 .tk4 .dg i{width:26px;height:30px;font-size:19px;background:#e4ecfb;color:#14305f}.tk4 .dg i.hit{background:#ffc21a}
 .tk4 .res{margin-left:auto;font:800 16px 'Baloo 2',sans-serif;color:#14305f}
+.fourDraw .prize small{width:auto;min-width:30px}.tk4.bank .tk{display:flex;align-items:center;justify-content:center;font-size:20px}.tk4.bank{background:#f1f1f1}
 .fourDraw .row{justify-content:center}
 @media (max-height:700px) and (orientation:portrait){.cab{--h:62px}.sheet.luck .cabM{margin:2px 0}}
 @media (orientation:landscape) and (max-height:510px){.sheet.luck:not(.bigS){max-width:700px;display:grid;grid-template-columns:1.25fr 1fr;gap:8px}.sheet.luck.spinning:not(:has(.four)){display:block;max-width:420px}.cab{--h:54px;padding:6px 10px 8px}.four{margin-top:0;align-self:start}.fourIn{flex-wrap:wrap}.luckEnd{grid-column:2;align-self:end;margin:0}.pays{margin-bottom:4px}.flip{height:64px;width:64px}.flip span{font-size:17px}.winAmt{font-size:38px}.bigRow button{min-height:58px}.dg i{height:38px;width:38px;font-size:24px}.fourDraw{max-width:640px}.prizes{display:flex;justify-content:center;gap:12px}.prize{flex-direction:column;gap:2px}.prize .dg i{width:32px}.prize small{width:auto}.tix{display:grid;grid-template-columns:1fr 1fr;gap:4px 8px}.tk4{margin:0}.fourH{padding-right:34px}.fourIn button{flex:1}.bigS .flip{position:absolute;right:18px;top:12px;margin:0}.bigS h3{margin:2px 0}.cabN{margin-top:5px}}
@@ -1052,7 +1053,7 @@ var Huat = (() => {
       decks: {}, dice: [0, 0], debt: null, winner: -1, again: false, lastCard: null, turns: 0,
       simple: !!cfg.simple, // first game: no COE, sabotage or rumours
       chaos: !!cfg.chaos, auctions: cfg.auctions !== false, powers: cfg.powers !== false, daily: cfg.daily || null,
-      luck: cfg.luck === false ? null : { pot: POT_START, tix: {}, last: null }, // jackpot pot and 4D tickets
+      luck: cfg.luck === false ? null : { pot: POT_START, mark: null, tix: {}, last: null, pool: FOUR_SEED }, // jackpot pot and 4D tickets
     };
     s.decks.ang = freshDeck(s, 'ang');
     s.decks.kopi = freshDeck(s, 'kopi');
@@ -1258,66 +1259,92 @@ var Huat = (() => {
     }
     return [];
   }
-  // ---------- Try your luck: the jackpot machine and 4D ----------
-  // Everyone starts with one spin and earns another at every Payday. Half of every losing bet, plus GST and
-  // ERP, feeds one shared pot. The bigger the bet, the better the chance of 8-8-8, which wins the whole pot.
-  // The machine keeps about 6% while the pot is $7M and turns generous once the pot passes $10M.
-  const SPIN_BETS = [500, 1000, 2000], SPIN_MAX = 3, POT_START = 5000, BIG_MAX = 3;
+  // ---------- Try your luck: the jackpot machine and 4D (2.0, rebalanced) ----------
+  // Built after the way the best party board games keep luck fun without letting it decide the game:
+  // - Prizes stay small next to the economy (Fortune Street's slot pays a slice of a level, never a game).
+  // - Luck leans toward whoever is behind (Mario Kart's place-based items). The leader gets the stingiest odds.
+  // - The pot is a "must drop by" jackpot, like casino mystery jackpots: it starts at $1.5M, can never pass $4M,
+  //   and drops on a spin somewhere before $4M. Everyone can see it creeping up, so when to spin is a choice.
+  // - Go big is one coin flip, only on wins up to $2M.
+  // - 4D is a kopitiam pool: tickets go into one pool, the closest number to the draw takes it, and if the
+  //   bank's own number is closest the pool rolls over, like Toto. The bank only adds $200k to start each pool.
+  const SPIN_BETS = [200, 400, 800], SPIN_MAX = 3, POT_START = 1500, POT_CAP = 4000, BIG_MAX = 1, BIG_LIMIT = 2000;
   const REELS = ['eight', 'durian', 'angbao', 'orange', 'kopi'];
-  const SPIN_PAYS = [{ sym: 1, x: 5, odds: 0.04 }, { sym: 2, x: 3, odds: 0.08 }, { sym: 3, x: 2, odds: 0.18 }];
-  const potOdds = (bet) => bet / 50000; // $2M bet: 4%
+  const SPIN_PAYS = [{ sym: 1, x: 3, odds: 0.04 }, { sym: 2, x: 2, odds: 0.08 }, { sym: 3, x: 1.5, odds: 0.16 }];
+  const KOPI_ODDS = 0.08; // three kopi: a free Pick 1 of 2 roll
+  const POT_FEED = 0.3; // share of a losing bet that goes into the pot
+  const potShare = (bet) => bet / SPIN_BETS[SPIN_BETS.length - 1]; // $800k takes the whole pot, $400k half
+  const r10 = (x) => Math.round(x / 10) * 10;
+  // How kind the machine is to you: stingiest to the leader, kindest to whoever is last.
+  function kindness(s, p) {
+    const live = s.players.filter((o) => !o.out).map((o) => o.id);
+    if (live.length < 2) return 1;
+    const order = live.slice().sort((a, b) => netWorth(s, b) - netWorth(s, a));
+    return p === order[0] ? 0.7 : p === order[order.length - 1] ? 1.4 : 1;
+  }
+  const newMark = (s) => { const from = Math.max(s.luck.pot, POT_START); return from >= POT_CAP ? POT_CAP : r10(from + rng(s) * (POT_CAP - from)); };
+  function feedPot(s, amt) { const L = s.luck; if (!L) return 0; const before = L.pot; L.pot = Math.min(POT_CAP, r10(L.pot + amt)); return L.pot - before; }
   const canSpin = (s, p = s.turn) => !!s.luck && (s.phase === 'roll' || s.phase === 'end') && s.turn === p && !s.players[p].out && !s.players[p].jail && s.players[p].spins > 0 && s.players[p].cash >= SPIN_BETS[0];
+  function payLuck(s, g, ev) {
+    addCash(s, g.p, g.win, 'Jackpot machine', ev);
+    const st = stat(s, g.p); st.luckOut = (st.luckOut || 0) + g.win;
+    if (g.win >= 1500) remember(s, 'jackpot', g.win * (g.pot ? 1.6 : 1.1), { p: g.p, amt: g.win, bet: g.bet, n: g.n, pot: !!g.pot });
+    ev.push({ t: 'bigHome', p: g.p, win: g.win, n: g.n, pot: !!g.pot });
+  }
   function spin(s, bet) {
-    const ev = [], p = s.turn, pl = cur(s);
+    const ev = [], p = s.turn, pl = cur(s), L = s.luck;
     if (!canSpin(s) || !SPIN_BETS.includes(bet) || pl.cash < bet) return ev;
+    if (L.pot > POT_CAP) L.pot = POT_CAP; // games saved before 2.0
+    if (L.mark == null || L.mark > POT_CAP) L.mark = newMark(s);
     pl.spins--;
     addCash(s, p, -bet, 'Jackpot machine', ev);
     const st = stat(s, p); st.spins = (st.spins || 0) + 1; st.luckIn = (st.luckIn || 0) + bet;
-    let u = rng(s), sym = -1, win = 0;
-    const pot = s.luck.pot;
-    if (u < potOdds(bet)) { sym = 0; win = pot; } else {
-      u -= potOdds(bet);
-      for (const o of SPIN_PAYS) { if (u < o.odds) { sym = o.sym; win = bet * o.x; break; } u -= o.odds; }
+    const pot = L.pot, k = kindness(s, p);
+    let u = rng(s), sym = -1, win = 0, item = null;
+    if (pot >= L.mark) { sym = 0; win = r10(pot * potShare(bet)); }
+    else {
+      for (const o of SPIN_PAYS) { const od = o.odds * k; if (u < od) { sym = o.sym; win = bet * o.x; break; } u -= od; }
+      if (sym < 0 && u < KOPI_ODDS) { sym = 4; item = 'pick'; pl.coe = (pl.coe || 0) + 1; }
     }
     let reels = [sym, sym, sym];
     if (sym < 0) do { reels = [0, 1, 2].map(() => Math.floor(rng(s) * REELS.length)); } while (reels[0] === reels[1] && reels[1] === reels[2]);
-    if (sym === 0) s.luck.pot = POT_START; else if (sym < 0) s.luck.pot += bet / 2;
-    ev.push({ t: 'spin', p, bet, reels, win, jackpot: sym === 0, pot, potNow: s.luck.pot });
-    if (win) { s.big = { p, win, n: 0, bet, pot: sym === 0 ? pot : 0, back: s.phase, reels }; s.phase = 'big'; }
+    if (sym === 0) { L.pot = Math.max(POT_START, pot - win); L.mark = newMark(s); }
+    else if (sym < 0) feedPot(s, bet * POT_FEED);
+    ev.push({ t: 'spin', p, bet, reels, win, item, jackpot: sym === 0, share: sym === 0 ? potShare(bet) : 0, pot, potNow: L.pot, kind: k });
+    if (win) {
+      const g = { p, win, n: 0, bet, pot: sym === 0 ? pot : 0, back: s.phase, reels };
+      if (sym === 0 || win > BIG_LIMIT) payLuck(s, g, ev); else { s.big = g; s.phase = 'big'; }
+    }
     return ev;
   }
-  // Go big (an even chance to double it, up to 3 times) or go home with the money.
+  // Go big (one even chance to double it) or go home with the money.
   function goBig(s, yes) {
     const ev = [], g = s.big;
     if (s.phase !== 'big' || !g) return ev;
-    const home = () => {
-      s.phase = g.back; s.big = null;
-      addCash(s, g.p, g.win, 'Jackpot machine', ev);
-      const st = stat(s, g.p); st.luckOut = (st.luckOut || 0) + g.win;
-      if (g.win >= 3000) remember(s, 'jackpot', g.win * (g.pot ? 1.6 : 1.1), { p: g.p, amt: g.win, bet: g.bet, n: g.n, pot: !!g.pot });
-      ev.push({ t: 'bigHome', p: g.p, win: g.win, n: g.n, pot: !!g.pot });
-    };
-    if (!yes) { home(); return ev; }
+    const home = () => { s.phase = g.back; s.big = null; payLuck(s, g, ev); };
+    if (!yes || g.n >= BIG_MAX) { home(); return ev; }
     g.n++;
     if (rng(s) < 0.5) {
       g.win *= 2;
       ev.push({ t: 'bigFlip', p: g.p, won: true, win: g.win, n: g.n });
-      if (g.n >= BIG_MAX) home();
+      home();
     } else {
-      s.luck.pot = g.pot ? g.pot : s.luck.pot + g.bet / 2; // a lost jackpot goes back in the pot
-      if (g.win >= 3000) remember(s, 'gobig', g.win * 1.1, { p: g.p, amt: g.win, bet: g.bet, n: g.n, pot: !!g.pot });
+      feedPot(s, g.bet * POT_FEED);
+      if (g.win >= 1000) remember(s, 'gobig', g.win * 1.1, { p: g.p, amt: g.win, bet: g.bet, n: g.n, pot: false });
       s.phase = g.back; s.big = null;
       ev.push({ t: 'bigFlip', p: g.p, won: false, win: g.win, n: g.n, potNow: s.luck.pot });
     }
     return ev;
   }
-  // 4D: one ticket each per draw. Three winning numbers come out every 3 rounds and once more at the very end.
-  // Digits count when they sit in the right place. Your best match over the three numbers pays.
-  const FOUR_PRICE = 200, FOUR_EVERY = 3, FOUR_PAYS = { 2: 1000, 3: 5000, 4: 20000 };
+  // 4D pool: one ticket each per draw. One number comes out every 3 rounds and once more when the game ends.
+  // The ticket closest to it takes the whole pool (ties share). If the bank's own number is closer than every
+  // ticket, the pool rolls over to the next draw. At the last draw the closest ticket always wins.
+  const FOUR_PRICE = 200, FOUR_EVERY = 3, FOUR_SEED = 200, FOUR_CAP = 1500;
   const fourLeft = (s) => { // rounds until the next draw, 0 = when the game ends this round
     const r = s.round, next = r + FOUR_EVERY - ((r - 1) % FOUR_EVERY);
     return s.maxRounds && next > s.maxRounds ? s.maxRounds - r : next - r;
   };
+  const fourPool = (s) => (s.luck ? (s.luck.pool == null ? FOUR_SEED : s.luck.pool) : 0);
   const canFour = (s, p = s.turn) => !!s.luck && (s.phase === 'roll' || s.phase === 'end') && s.turn === p && !s.players[p].out && s.luck.tix[p] == null && s.players[p].cash >= FOUR_PRICE;
   function buyFour(s, num) {
     const ev = [], p = s.turn;
@@ -1325,30 +1352,35 @@ var Huat = (() => {
     if (!canFour(s) || !/^\d{4}$/.test(num)) return ev;
     addCash(s, p, -FOUR_PRICE, '4D ticket', ev);
     s.luck.tix[p] = num;
+    s.luck.pool = Math.min(FOUR_CAP, fourPool(s) + FOUR_PRICE);
     const st = stat(s, p); st.luckIn = (st.luckIn || 0) + FOUR_PRICE;
-    ev.push({ t: 'fourBuy', p, num });
+    ev.push({ t: 'fourBuy', p, num, pool: s.luck.pool });
     return ev;
   }
   const digits = (s) => Array.from({ length: 4 }, () => Math.floor(rng(s) * 10)).join('');
-  const fourMatch = (a, b) => [0, 1, 2, 3].filter((k) => a[k] === b[k]).length;
+  const fourOff = (a, b) => { const d = Math.abs(+a - +b); return Math.min(d, 10000 - d); }; // 9999 sits next to 0000
   function drawFour(s, ev, last) {
     const L = s.luck;
     if (!L) return;
     const tix = Object.keys(L.tix).map(Number).filter((p) => !s.players[p].out);
     if (tix.length) {
-      const nums = [digits(s), digits(s), digits(s)];
-      const res = tix.map((p) => {
-        const num = L.tix[p], m = nums.map((n) => fourMatch(num, n)), best = Math.max(...m);
-        return { p, num, k: m.indexOf(best), match: best, win: FOUR_PAYS[best] || 0 };
-      });
-      ev.push({ t: 'fourDraw', nums, res, last: !!last });
+      const num = digits(s), house = digits(s), pool = fourPool(s), houseOff = fourOff(house, num);
+      const res = tix.map((p) => ({ p, num: L.tix[p], off: fourOff(L.tix[p], num), win: 0 }));
+      const best = Math.min(...res.map((r) => r.off));
+      const rolled = !last && houseOff < best;
+      if (!rolled) {
+        const ws = res.filter((r) => r.off === best), each = r10(pool / ws.length);
+        ws.forEach((r) => { r.win = each; });
+        L.pool = FOUR_SEED;
+      }
+      ev.push({ t: 'fourDraw', num, house, houseOff, res, pool, rolled, poolNow: fourPool(s), last: !!last });
       res.forEach((r) => {
         if (!r.win) return;
-        addCash(s, r.p, r.win, '4D prize', ev);
+        addCash(s, r.p, r.win, '4D pool', ev);
         const st = stat(s, r.p); st.luckOut = (st.luckOut || 0) + r.win;
-        if (r.match >= 3) remember(s, 'strike', r.win * 1.5, { p: r.p, amt: r.win, num: r.num, match: r.match });
+        if (r.win >= 1000) remember(s, 'strike', r.win * 1.2, { p: r.p, amt: r.win, num: r.num, off: r.off });
       });
-      L.last = nums;
+      L.last = num;
     }
     L.tix = {};
   }
@@ -1366,12 +1398,13 @@ var Huat = (() => {
     const pl = s.players[p];
     if (!s.luck || s.luckTurn === s.turns || pl.jail) return [];
     s.luckTurn = s.turns;
-    const spare = pl.cash - reserve(s, p), hot = s.luck.pot >= 10000 ? 0.3 : 0;
+    const spare = pl.cash - reserve(s, p), hot = s.luck.pot >= POT_CAP * 0.8 ? 0.35 : 0;
     if (canSpin(s) && rng(s) < nerve(pl) + hot) {
-      const bet = SPIN_BETS.filter((b) => b <= spare * 0.35 + (hot ? 500 : 0) && b <= pl.cash).pop();
+      const bets = SPIN_BETS.filter((b) => b <= spare * 0.35 + (hot ? 500 : 0) && b <= pl.cash);
+      const bet = hot ? bets.pop() : bets[Math.min(bets.length - 1, Math.floor(rng(s) * bets.length))];
       if (bet) return spin(s, bet);
     }
-    if (canFour(s) && spare > FOUR_PRICE && rng(s) < 0.55) return buyFour(s, digits(s));
+    if (canFour(s) && spare > FOUR_PRICE && rng(s) < 0.6) return buyFour(s, digits(s));
     return [];
   }
 
@@ -1724,7 +1757,7 @@ var Huat = (() => {
     }
     if (q.type === 'tax') {
       charge(s, p, q.amount, -1, q.name, ev);
-      if (s.luck && !pl.out) { s.luck.pot += q.amount; ev.push({ t: 'pot', d: q.amount, pot: s.luck.pot, why: q.name }); }
+      if (s.luck && !pl.out) { const d = feedPot(s, q.amount * POT_FEED); if (d) ev.push({ t: 'pot', d, pot: s.luck.pot, why: q.name }); }
       return;
     }
     if (q.type === 'gotekong') { sendTekong(s, p, ev); return; }
@@ -2447,7 +2480,7 @@ var Huat = (() => {
 
   return {
     SQ, N, GROUPS, NEWS_ROUNDS, tenants, stallChoice, GRAB, WAIT_PAY, coeBid, coeBidder, COE_MAX, COE_STEP, COE_PRIZE, COE_EVERY, POWERS, pw, priceFor, bailFor, aucBid, aucBidder, AUC_STEP, timeLeft, gamble, wild, SABS, SAB_MAX, giveSab, useSab, canSab, rollTwo, chooseRoll, destCost, destOf, haggle, withExtra, GROUP_SQ, MRT_COLORS, ANG, KOPI, NEWS, TEKONG, HAWKER, GOTEKONG, ANG_POOL, pickAng, ITEMS, useItem, giveItem, behind, finalRound, PAYDAY, START_CASH, BAIL, LEVEL_NAMES, MRT_RENT,
-    SPIN_BETS, SPIN_PAYS, REELS, BIG_MAX, SPIN_MAX, potOdds, canSpin, spin, goBig, FOUR_PRICE, FOUR_EVERY, FOUR_PAYS, fourLeft, canFour, buyFour, fourMatch,
+    SPIN_BETS, SPIN_PAYS, KOPI_ODDS, REELS, BIG_MAX, BIG_LIMIT, SPIN_MAX, POT_START, POT_CAP, POT_FEED, potShare, kindness, canSpin, spin, goBig, FOUR_PRICE, FOUR_EVERY, FOUR_SEED, fourPool, fourOff, fourLeft, canFour, buyFour,
     dangers, rentDue, rentPain, bestMoments, completesFor, finalLen, lastRound, ODDS,
     newGame, propose, answerProposal, roll, buy, decline, endTurn, build, sell, mortgage, unmortgage, jailPay, jailCard, payDebt, giveUp, autoRaise,
     applyTrade, tradeValid, botJudge, botStep, rentFor, canBuild, canSell, canMortgage, canUnmortgage, mortValue, unmortCost,
@@ -3466,7 +3499,7 @@ async function play(ev) {
       case 'spin': await spinShow(e); break;
       case 'bigFlip': await flipShow(e); break;
       case 'bigHome': await homeShow(e); break;
-      case 'fourBuy': feed('Bought 4D: ' + e.num, e.p); if (!isHuman(e.p)) { floatText(e.p, '4D ' + e.num, '#1d4e9e'); await W(250); } break;
+      case 'fourBuy': feed('Bought 4D: ' + e.num + (e.pool ? ' (pool ' + fmt(e.pool) + ')' : ''), e.p); if (!isHuman(e.p)) { floatText(e.p, '4D ' + e.num, '#1d4e9e'); await W(250); } break;
       case 'fourDraw': await fourShow(e); break;
       case 'pot': disp.pot = e.pot; renderPot(); feed(e.why + ' feeds the jackpot: ' + fmt(e.pot)); break;
       case 'lateSpins': feed('Huat Hour: everyone gets a free jackpot spin. ' + S.players[e.last].name + ' gets 2.'); break;
@@ -4005,7 +4038,7 @@ function trade() {
 }
 
 function fullRulesHTML() {
-  return `<ul class="rules"><li>Everyone starts with ${fmt(H.START_CASH)}. With the BTO Ballot on, everyone also gets 2 HDB homes in different estates, paid from that money. Roll two dice and move around the island.</li><li>Land on unowned property to buy it. Others pay you rent when they land on yours. If you pass, it goes to auction: everyone takes turns to raise the bid or drop out, and the top bid wins.</li><li>Every character has a small power, like collecting 10% more rent or buying 5% cheaper. You see it when you pick a character.</li><li>Chaos Mode: news every 2 rounds, wild events three times as often, and everyone starts with a sabotage card and gets one at every Payday.</li><li>Daily challenge: the same starting board for everyone today. Beat your best score.</li><li>Unowned squares show their price. Owned ones show a tag in the owner's colour with the rent you pay there.</li><li>Every 3 rounds a breaking news headline hits, with a kopitiam rumour one round before. It can pay or charge everyone, or double or halve rents for some areas for 3 rounds.</li><li>Kopi Talk sometimes brings a lobang: put money in for a chance at a big payout, or play safe. Your choice.</li><li>Once in a blue moon, something wild happens: an en bloc jackpot, Ah Gong's inheritance, a circuit breaker or a property bubble.</li><li>Jackpot machine: you start with one spin and get another at every Payday. Bet ${H.SPIN_BETS.map(fmt).join(', ')}. Three durians pay 5x, three ang baos 3x, three oranges 2x. 8 8 8 wins the whole pot, and a bigger bet has a better chance. Half of every losing bet, plus GST and ERP, grows the pot. After a win, go home with it or go big: an even chance to double it, up to 3 times. Huat Hour gives everyone a free spin, and 2 to whoever is last.</li><li>4D: buy one ${fmt(H.FOUR_PRICE)} number per draw. Three winning numbers come out every ${H.FOUR_EVERY} rounds and once more when the game ends. 2 digits in the right place pay ${fmt(H.FOUR_PAYS[2])}, 3 pay ${fmt(H.FOUR_PAYS[3])}, all 4 pay ${fmt(H.FOUR_PAYS[4])}.</li><li>Danger rolls: when a big rent is within reach of your next roll, the board dims and the deadly squares turn red, with the odds of landing on one.</li><li>Own a whole colour set to double the rent and build storeys (up to 4, then a Tower). Build evenly.</li><li>Pass Payday to collect ${fmt(H.PAYDAY)} and a power-up, if you're not holding one: Grab Shortcut (+3 steps), Rent Shield (skip your next rent) or Taxman Visit (the richest other player pays you up to $1M). The further behind you are, the better your odds of the Taxman.</li><li>Hawker Centre: pick 1 of 3 ang baos.</li><li>Once every lap you can tap Pick 1 of 2 rolls: you roll twice and choose where to land.</li><li>Sabotage cards come from Payday, Kopi Talk and Ang Bao. Hold up to 2. Complain to MP stops a player's rent for a round, MRT Breakdown cancels their next roll, Report to IRAS taxes the richest player, Call Your Father pays you $1M, and Mother's Slipper blocks the next sabotage played on you.</li><li>MRT lines pay more the more lines you own. Senoko and Marina Barrage charge by the dice roll.</li><li>Kena ICT sends you to Tekong. Roll doubles, pay ${fmt(H.BAIL)} or use an exemption letter to book out. Three doubles in a row also sends you there.</li><li>Short of cash? Sell storeys or mortgage property. Can't pay at all? Bankrupt, GG.</li><li>Trade anytime on your turn. If a bot names a price, you can pay it, offer less, or walk away. Bots may offer you deals too.</li><li>With a round limit, the last 3 rounds are Huat Hour: night falls and landing rent is doubled. The richest player (cash plus property) wins when time is up.</li><li>The GitHub version counts how many games are played, with no names and no cookies.</li></ul>`;
+  return `<ul class="rules"><li>Everyone starts with ${fmt(H.START_CASH)}. With the BTO Ballot on, everyone also gets 2 HDB homes in different estates, paid from that money. Roll two dice and move around the island.</li><li>Land on unowned property to buy it. Others pay you rent when they land on yours. If you pass, it goes to auction: everyone takes turns to raise the bid or drop out, and the top bid wins.</li><li>Every character has a small power, like collecting 10% more rent or buying 5% cheaper. You see it when you pick a character.</li><li>Chaos Mode: news every 2 rounds, wild events three times as often, and everyone starts with a sabotage card and gets one at every Payday.</li><li>Daily challenge: the same starting board for everyone today. Beat your best score.</li><li>Unowned squares show their price. Owned ones show a tag in the owner's colour with the rent you pay there.</li><li>Every 3 rounds a breaking news headline hits, with a kopitiam rumour one round before. It can pay or charge everyone, or double or halve rents for some areas for 3 rounds.</li><li>Kopi Talk sometimes brings a lobang: put money in for a chance at a big payout, or play safe. Your choice.</li><li>Once in a blue moon, something wild happens: an en bloc jackpot, Ah Gong's inheritance, a circuit breaker or a property bubble.</li><li>Jackpot machine: you start with one spin and get another at every Payday. Bet ${H.SPIN_BETS.map(fmt).join(', ')}. Three durians pay 3x, three ang baos 2x, three oranges 1.5x, and three kopi give you a free Pick 1 of 2 roll. The machine is kinder to whoever is last and stingier to whoever leads.</li><li>The jackpot pot starts at ${fmt(H.POT_START)} and must drop before ${fmt(H.POT_CAP)}. Part of every losing bet, plus some GST and ERP, grows it. When it drops, a ${fmt(H.SPIN_BETS[2])} bet takes all of it, ${fmt(H.SPIN_BETS[1])} takes half and ${fmt(H.SPIN_BETS[0])} a quarter. After a win of up to ${fmt(H.BIG_LIMIT)}, go home with it or go big once: an even chance to double it. Huat Hour gives everyone a free spin, and 2 to whoever is last.</li><li>4D pool: buy one ${fmt(H.FOUR_PRICE)} number per draw. One number comes out every ${H.FOUR_EVERY} rounds and once more when the game ends. The closest ticket takes the whole pool. If the bank's own number is closer than everyone's, the pool rolls over to the next draw.</li><li>Danger rolls: when a big rent is within reach of your next roll, the board dims and the deadly squares turn red, with the odds of landing on one.</li><li>Own a whole colour set to double the rent and build storeys (up to 4, then a Tower). Build evenly.</li><li>Pass Payday to collect ${fmt(H.PAYDAY)} and a power-up, if you're not holding one: Grab Shortcut (+3 steps), Rent Shield (skip your next rent) or Taxman Visit (the richest other player pays you up to $1M). The further behind you are, the better your odds of the Taxman.</li><li>Hawker Centre: pick 1 of 3 ang baos.</li><li>Once every lap you can tap Pick 1 of 2 rolls: you roll twice and choose where to land.</li><li>Sabotage cards come from Payday, Kopi Talk and Ang Bao. Hold up to 2. Complain to MP stops a player's rent for a round, MRT Breakdown cancels their next roll, Report to IRAS taxes the richest player, Call Your Father pays you $1M, and Mother's Slipper blocks the next sabotage played on you.</li><li>MRT lines pay more the more lines you own. Senoko and Marina Barrage charge by the dice roll.</li><li>Kena ICT sends you to Tekong. Roll doubles, pay ${fmt(H.BAIL)} or use an exemption letter to book out. Three doubles in a row also sends you there.</li><li>Short of cash? Sell storeys or mortgage property. Can't pay at all? Bankrupt, GG.</li><li>Trade anytime on your turn. If a bot names a price, you can pay it, offer less, or walk away. Bots may offer you deals too.</li><li>With a round limit, the last 3 rounds are Huat Hour: night falls and landing rent is doubled. The richest player (cash plus property) wins when time is up.</li><li>The GitHub version counts how many games are played, with no names and no cookies.</li></ul>`;
 }
 const HOWTO = [
   { ic: 'die', h: 'Roll and move', t: 'Tap Roll. Your piece walks around Singapore.' },
@@ -4100,7 +4133,7 @@ function roastAll(rank) {
   const k1 = top('rentGot'); if (k1 >= 0 && g(k1, 'rentGot') > 1500) give(k1, 'Biggest Landlord', 'Collected ' + fmt(g(k1, 'rentGot')) + ' in rent. The tenants send their regards.');
   const k2 = top('rentPaid'); if (k2 >= 0 && g(k2, 'rentPaid') > 1500) give(k2, 'Kena Most Rent', 'Paid ' + fmt(g(k2, 'rentPaid')) + ' in rent. Generous to a fault.');
   const net = S.players.map((p, k) => (p.out ? 0 : g(k, 'luckOut') - g(k, 'luckIn'))), lk = net.indexOf(Math.max(...net)), un = net.indexOf(Math.min(...net));
-  if (net[lk] >= 3000) give(lk, 'Lucky Star', 'Up ' + fmt(net[lk]) + ' from jackpot and 4D. Please touch my ticket.');
+  if (net[lk] >= 1500) give(lk, 'Lucky Star', 'Up ' + fmt(net[lk]) + ' from jackpot and 4D. Please touch my ticket.');
   if (net[un] <= -2000) give(un, 'Jackpot Sponsor', 'Fed the machine ' + fmt(-net[un]) + '. Very generous.');
   const k3 = top('sabbed'); if (k3 >= 0 && g(k3, 'sabbed') >= 2) give(k3, 'Everyone\'s Target', 'Sabotaged ' + g(k3, 'sabbed') + ' times. Must be the face.');
   const k4 = top('sab'); if (k4 >= 0 && g(k4, 'sab') >= 2) give(k4, 'Chief Troublemaker', 'Played ' + g(k4, 'sab') + ' sabotage cards. The MP office knows them by name.');
@@ -4135,9 +4168,9 @@ function theMoment() {
     deal: () => ['WORST DEAL EVER', fmt(m.paid), nm(m.p) + ' traded ' + at + ' to ' + you(m.to) + (m.cash ? ' for ' + fmt(m.cash) : '') + ', then paid all this rent there.'],
     comeback: () => ['COMEBACK!', fmt(m.gap) + ' behind', nm(m.p) + ' came from dead last in round ' + m.round + ' to win it all.'],
     lobang: () => ['LOBANG HUAT!', fmt(m.amt), nm(m.p) + ' put in ' + fmt(m.cost) + ' and walked away with this.'],
-    jackpot: () => [m.pot ? 'JACKPOT!' : 'WENT BIG!', fmt(m.amt), nm(m.p) + (m.pot ? ' hit 8 8 8 and took the whole pot' : ' bet ' + fmt(m.bet) + ' at the jackpot machine') + (m.n ? (m.pot ? ', then' : ' and') + ' doubled it ' + (m.n === 1 ? 'once' : m.n === 2 ? 'twice' : '3 times') : '') + '.'],
+    jackpot: () => [m.pot ? 'JACKPOT!' : 'WENT BIG!', fmt(m.amt), nm(m.p) + (m.pot ? ' was at the machine when the pot dropped' : ' bet ' + fmt(m.bet) + ' at the jackpot machine' + (m.n ? ' and doubled it' : '')) + '.'],
     gobig: () => ['SWAY!', fmt(m.amt), nm(m.p) + ' could have gone home with this. Went big and lost it all.'],
-    strike: () => ['STRIKE 4D!', fmt(m.amt), nm(m.p) + ' bought ' + m.num + ' and matched ' + (m.match === 4 ? 'all 4' : m.match) + ' digits.'],
+    strike: () => ['4D POOL!', fmt(m.amt), nm(m.p) + ' bought ' + m.num + (m.off ? ', only ' + m.off + ' away from the draw, and took the pool.' : ' and hit the number exactly.')],
     enbloc: () => ['EN BLOC!', fmt(m.amt), 'A developer bought ' + poss(m.p) + ' ' + at + ' home.'],
   }[m.kind];
   if (!x) return null;
@@ -4381,7 +4414,7 @@ function setup() {
     <label class="steady"><input type="checkbox" id="ballot" ${prefs.ballot ? 'checked' : ''}><span><b>BTO Ballot start</b><small>Everyone starts with 2 HDB homes, so deals start from round 1.</small></span></label>
     <label class="steady"><input type="checkbox" id="auctions" ${prefs.auctions ? 'checked' : ''}><span><b>Auctions</b><small>When someone passes on a place, everyone bids for it.</small></span></label>
     <label class="steady"><input type="checkbox" id="powers" ${prefs.powers ? 'checked' : ''}><span><b>Character powers</b><small>Each character has a small special power.</small></span></label>
-    <label class="steady"><input type="checkbox" id="luck" ${prefs.luck !== false ? 'checked' : ''}><span><b>Jackpot and 4D</b><small>A slot machine with a growing pot, and a 4D draw every ${H.FOUR_EVERY} rounds.</small></span></label>
+    <label class="steady"><input type="checkbox" id="luck" ${prefs.luck !== false ? 'checked' : ''}><span><b>Jackpot and 4D</b><small>A slot machine with a pot that must drop by ${fmt(H.POT_CAP)}, and a 4D pool every ${H.FOUR_EVERY} rounds.</small></span></label>
     <label class="steady chaos"><input type="checkbox" id="chaos" ${prefs.chaos ? 'checked' : ''}><span><b>Chaos Mode</b><small>News every 2 rounds, more wild events, sabotage cards for everyone.</small></span></label>
     <div class="opt">Bots <select id="sty"><option value="kiasu"${prefs.style === 'kiasu' ? ' selected' : ''}>Kiasu (buy everything)</option><option value="chill"${prefs.style === 'chill' ? ' selected' : ''}>Chill (keep more cash)</option></select></div></details>
     <div class="row"><button class="big" id="go">${prefs.len == 10 ? 'Start quick game' : prefs.len == 0 ? 'Start, no limit' : prefs.len == 25 ? 'Start long game' : prefs.len == 15 ? 'Start standard game' : 'Start'}</button><button class="ghost" id="rules">How to play</button></div>
@@ -4449,7 +4482,7 @@ function dailyResult() {
 
 // Anonymous play counts (GoatCounter, no cookies, no names). Only on the GitHub site.
 const STATS_ON = /(^|\.)github\.io$/.test(location.hostname) && !/[?&]nostats=1/.test(location.search);
-const APP_VER = '1.9.0';
+const APP_VER = '2.0.0';
 if (STATS_ON) {
   const g = document.createElement('script');
   g.async = true; g.src = 'https://gc.zgo.at/count.js';
@@ -4697,7 +4730,7 @@ const potSay = () => fmt(disp.pot != null ? disp.pot : S.luck.pot);
 const spinsOf = (p) => S.players[p].spins || 0;
 const cellsHTML = (list) => list.map((k) => `<i>${Art.luck(H.REELS[k])}</i>`).join('');
 const reelsHTML = (r) => `<div class="reels">${r.map((k) => `<div class="reel"><div class="strip">${cellsHTML([k])}</div></div>`).join('')}</div>`;
-const PAYS_HTML = () => `<div class="pays">${[0].concat(H.SPIN_PAYS.map((o) => o.sym)).map((k) => `<span>${Art.luck(H.REELS[k])}<b>${k ? H.SPIN_PAYS.find((o) => o.sym === k).x + 'x' : 'Pot'}</b></span>`).join('')}</div>`;
+const PAYS_HTML = () => `<div class="pays">${H.SPIN_PAYS.map((o) => `<span>${Art.luck(H.REELS[o.sym])}<b>${o.x}x</b></span>`).join('')}<span>${Art.luck('kopi')}<b>Free pick</b></span></div>`;
 const pct = (x) => (x * 100).toFixed(x * 100 % 1 ? 1 : 0) + '%';
 function renderPot() {
   const el = $('#potSign'); if (!el) return;
@@ -4705,7 +4738,7 @@ function renderPot() {
   el.style.display = on ? '' : 'none';
   if (!on) return;
   $('b', el).textContent = potSay();
-  el.classList.toggle('hot', disp.pot >= 10000);
+  el.classList.toggle('hot', disp.pot >= H.POT_CAP * 0.8);
 }
 document.addEventListener('click', (e) => {
   if (!e.target.closest || !e.target.closest('#potSign') || !S || !S.luck) return;
@@ -4719,19 +4752,20 @@ function luckSheet() {
   const p = S.turn, pl = S.players[p], a = LUCK.after || {}, n = spinsOf(p), tix = S.luck.tix[p];
   LUCK.after = null; $('#tip').classList.remove('show');
   const can = H.SPIN_BETS.filter((b) => b <= pl.cash);
-  if (!can.includes(LUCK.bet)) LUCK.bet = can.includes(1000) ? 1000 : can[0] || H.SPIN_BETS[0];
+  if (!can.includes(LUCK.bet)) LUCK.bet = can.includes(H.SPIN_BETS[1]) ? H.SPIN_BETS[1] : can[0] || H.SPIN_BETS[0];
+  const kind = H.kindness(S, p), kindTxt = kind > 1 ? 'You are last, so the machine is kinder to you.' : kind < 1 ? 'You are leading, so the machine is stingier to you.' : '';
   const why = pl.jail ? 'No jackpot machine in Tekong.' : n <= 0 ? 'No spins left. Pass Payday to get one.' : pl.cash < H.SPIN_BETS[0] ? 'Not enough cash to spin.' : '';
   soft(true);
   openModal(`<div class="sheet luck"><div class="cab"><div class="cabT"><span>Jackpot</span><b class="led">${potSay()}</b></div>
     ${reelsHTML(a.reels || [0, 0, 0])}
-    <p class="cabM${a.bad ? ' bad' : a.msg ? ' good' : ''}" aria-live="polite">${esc(a.msg || '8 8 8 wins the whole pot')}</p>
+    <p class="cabM${a.bad ? ' bad' : a.msg ? ' good' : ''}" aria-live="polite">${esc(a.msg || 'Pot must drop by ' + fmt(H.POT_CAP))}</p>
     ${PAYS_HTML()}
-    <div class="bets" role="radiogroup" aria-label="Your bet">${H.SPIN_BETS.map((b) => `<button role="radio" data-bet="${b}" aria-checked="${b === LUCK.bet}"${b > pl.cash ? ' disabled' : ''}><b>${fmt(b)}</b><small>${pct(H.potOdds(b))} for 888</small></button>`).join('')}</div>
+    <div class="bets" role="radiogroup" aria-label="Your bet">${H.SPIN_BETS.map((b) => `<button role="radio" data-bet="${b}" aria-checked="${b === LUCK.bet}"${b > pl.cash ? ' disabled' : ''}><b>${fmt(b)}</b><small>${H.potShare(b) >= 1 ? 'all' : H.potShare(b) >= 0.5 ? 'half' : 'a quarter'} of the pot</small></button>`).join('')}</div>${kindTxt ? `<small class="cabN">${kindTxt}</small>` : ''}
     <button class="big spinB" id="spin"${why ? ' disabled' : ''}>${why ? 'Spin' : 'Spin' + (n > 1 ? ' (' + n + ' left)' : '')}</button>${why ? `<small class="whyNot">${why}</small>` : ''}</div>
-    <div class="four"><div class="fourH"><b>4D</b><span>${fourWhen()}</span></div>${tix != null
-    ? `<div class="slip"><span>Your number</span><b>${esc(tix)}</b></div><small>Good luck. Three winning numbers will come out.</small>`
+    <div class="four"><div class="fourH"><b>4D pool ${fmt(H.fourPool(S))}</b><span>${fourWhen()}</span></div>${tix != null
+    ? `<div class="slip"><span>Your number</span><b>${esc(tix)}</b></div><small>Good luck. The closest number to the draw takes the pool.</small>`
     : `<div class="fourIn"><input id="fnum" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" placeholder="0000" aria-label="Your 4D number" value="${esc(prefs.four || '')}"><button class="alt" id="qp">Quick pick</button><button class="big" id="b4"${pl.cash < H.FOUR_PRICE ? ' disabled' : ''}>Buy ${fmt(H.FOUR_PRICE)}</button></div>
-      <small id="f4m">Digits in the right place: 2 pay ${fmt(H.FOUR_PAYS[2])}, 3 pay ${fmt(H.FOUR_PAYS[3])}, all 4 pay ${fmt(H.FOUR_PAYS[4])}.</small>`}</div>
+      <small id="f4m">Your ${fmt(H.FOUR_PRICE)} goes into the pool. The closest number to the draw takes it all. If the bank's number is closer, it rolls over.</small>`}</div>
     <div class="row luckEnd"><button class="alt" id="x">Back to the board</button></div></div>`, (m) => {
     m.querySelectorAll('[data-bet]').forEach((b) => b.onclick = () => { LUCK.bet = +b.dataset.bet; Snd.click(); m.querySelectorAll('[data-bet]').forEach((o) => o.setAttribute('aria-checked', String(o === b))); });
     $('#spin', m).onclick = () => { if (busy || !H.canSpin(S)) return; const box = $('.luck', m); box.classList.add('spinning'); box.querySelectorAll('button,input').forEach((q) => { q.disabled = true; }); act(H.spin, LUCK.bet); };
@@ -4779,18 +4813,24 @@ async function spinShow(e) {
   disp.pot = e.potNow; renderPot();
   const led = $('.led', cab);
   if (e.jackpot) {
-    cab.classList.add('jack'); say('JACKPOT! ' + fmt(e.win), 'good');
+    cab.classList.add('jack'); say('JACKPOT! The pot dropped: ' + fmt(e.win), 'good');
     Snd.jackpot(); buzz([80, 60, 80, 60, 300]); FX.fireworks(9); FX.burst(innerWidth / 2, innerHeight / 2, 90, 'coin'); shake();
-    feed('JACKPOT! 8 8 8 wins ' + fmt(e.win), e.p);
+    feed('JACKPOT! The pot dropped: ' + fmt(e.win) + (e.share < 1 ? ' (' + (e.share >= 0.5 ? 'half' : 'a quarter') + ' of ' + fmt(e.pot) + ')' : ''), e.p);
     await Wread(2600, 1500);
+  } else if (e.item) {
+    cab.classList.add('hit'); say('Three kopi! A free Pick 1 of 2 roll.', 'good');
+    LUCK.after = { reels: e.reels, msg: 'Kopi break: you have a free Pick 1 of 2 roll.' };
+    Snd.good(); feed('Three kopi: a free Pick 1 of 2 roll', e.p);
+    await Wread(1100, 700);
   } else if (e.win) {
     cab.classList.add('hit'); say(H.SPIN_PAYS.find((o) => o.sym === e.reels[0]).x + 'x! You win ' + fmt(e.win), 'good');
+    if (e.win > H.BIG_LIMIT) LUCK.after = { reels: e.reels, msg: 'You won ' + fmt(e.win) + '.' };
     Snd.huat(); FX.burst(innerWidth / 2, innerHeight * 0.4, 40, 'coin'); feed('Jackpot machine pays ' + fmt(e.win), e.p);
     await Wread(1200, 700);
   } else {
     if (led) led.textContent = fmt(e.potNow);
     const near = e.reels[0] === e.reels[1];
-    LUCK.after = { reels: e.reels, bad: true, msg: near ? 'So close! ' + fmt(e.bet) + ' gone.' : SWAY[(S.turns + e.bet / 500) % SWAY.length] };
+    LUCK.after = { reels: e.reels, bad: true, msg: near ? 'So close! ' + fmt(e.bet) + ' gone.' : SWAY[(S.turns + Math.round(e.bet / 200)) % SWAY.length] };
     say(LUCK.after.msg, 'bad'); Snd.pay(); face(e.p, '😭'); feed('Lost ' + fmt(e.bet) + ' at the jackpot machine', e.p);
     await Wread(700, 450);
   }
@@ -4802,12 +4842,12 @@ async function spinMini(e) {
   if (!quick) {
     const m = miniBox(`<span class="tk">${Art.token(S.players[e.p].token)}</span>${reelsHTML([4, 1, 3])}<b class="mt">${fmt(e.bet)}</b>`);
     await runReels(m, e.reels, e.jackpot ? [500, 900, 2400] : [260, 480, 760]);
-    const t = $('.mt', m); if (t) { t.textContent = e.win ? '+' + fmt(e.win) : 'Sway!'; t.className = 'mt ' + (e.win ? 'good' : 'bad'); }
+    const t = $('.mt', m); if (t) { t.textContent = e.win ? '+' + fmt(e.win) : e.item ? 'Free pick!' : 'Sway!'; t.className = 'mt ' + (e.win || e.item ? 'good' : 'bad'); }
   }
   disp.pot = e.potNow; renderPot();
-  feed(e.jackpot ? 'JACKPOT! 8 8 8 wins ' + fmt(e.win) : e.win ? 'Jackpot machine pays ' + fmt(e.win) : 'Lost ' + fmt(e.bet) + ' at the jackpot machine', e.p);
-  if (e.jackpot) { miniOff(); banner('JACKPOT!', nm + ' hits 8 8 8', 'huat', e.win); Snd.jackpot(); FX.fireworks(8); shake(); face(e.p, '🤑'); S.players.forEach((o, k) => { if (k !== e.p) face(k, '😱'); }); await Wread(2600, 1800); }
-  else { face(e.p, e.win ? '🤑' : '😭'); if (e.win) Snd.coins(); if (!quick) await W(620); }
+  feed(e.jackpot ? 'JACKPOT! The pot dropped: ' + fmt(e.win) : e.win ? 'Jackpot machine pays ' + fmt(e.win) : e.item ? 'Three kopi: a free Pick 1 of 2 roll' : 'Lost ' + fmt(e.bet) + ' at the jackpot machine', e.p);
+  if (e.jackpot) { miniOff(); banner('JACKPOT!', 'The pot dropped for ' + nm, 'huat', e.win); Snd.jackpot(); FX.fireworks(8); shake(); face(e.p, '🤑'); S.players.forEach((o, k) => { if (k !== e.p) face(k, '😱'); }); await Wread(2600, 1800); }
+  else { face(e.p, e.win || e.item ? '🤑' : '😭'); if (e.win) Snd.coins(); if (!quick) await W(620); }
   miniOff();
 }
 function miniBox(html) {
@@ -4826,7 +4866,7 @@ function bigSheet() {
   openModal(`<div class="sheet luck bigS"><div class="cab hit"><div class="cabT"><span>${g.pot && !g.n ? 'Jackpot!' : g.n ? 'Doubled ' + (g.n === 1 ? 'once' : 'twice') + '!' : 'You win'}</span></div>
     <div class="winAmt">${fmt(g.win)}</div>${coinHTML()}<h3>Go big or go home?</h3>
     <div class="bigRow"><button id="home"><b>Go home</b><small>Keep ${fmt(g.win)}</small></button><button id="goBig"><b>Go big</b><small>50% chance of ${fmt(g.win * 2)}</small></button></div>
-    <small class="cabN">Lose the flip and you get nothing.${H.BIG_MAX - g.n > 1 ? ' You can double up to ' + (H.BIG_MAX - g.n) + ' more times.' : ' This is the last double.'}</small></div></div>`, (m) => {
+    <small class="cabN">One flip. Lose it and you get nothing.</small></div></div>`, (m) => {
     const go = (yes) => { if (busy || S.phase !== 'big') return; m.querySelectorAll('button').forEach((b) => { b.disabled = true; }); Snd.click(); act(H.goBig, yes); };
     $('#home', m).onclick = () => go(false); $('#goBig', m).onclick = () => go(true);
   });
@@ -4851,7 +4891,7 @@ async function flipShow(e) {
   const amt = box && $('.winAmt', box);
   if (e.won) {
     if (amt) { amt.textContent = fmt(e.win); amt.classList.add('pop'); }
-    Snd.huat(); buzz([60, 40, 120]); FX.burst(innerWidth / 2, innerHeight * 0.4, 60, 'coin'); if (e.win >= 4000) { FX.fireworks(5); shake(); }
+    Snd.huat(); buzz([60, 40, 120]); FX.burst(innerWidth / 2, innerHeight * 0.4, 60, 'coin'); if (e.win >= 2000) { FX.fireworks(5); shake(); }
     feed(H.say(nm, 'go', 'goes') + ' big: ' + fmt(e.win) + '!', e.p); await Wread(1300, 800);
   } else {
     if (amt) { amt.textContent = 'Sway!'; amt.classList.add('gone'); }
@@ -4861,42 +4901,44 @@ async function flipShow(e) {
   }
 }
 async function homeShow(e) {
-  if (!isHuman(e.p)) { feed('Took home ' + fmt(e.win) + ' from the jackpot machine', e.p); if (e.win >= 4000) { banner('Huat Ah!', S.players[e.p].name + ' takes home the winnings', 'huat', e.win); await Wread(1500, 1100); } return; }
+  if (!isHuman(e.p)) { feed('Took home ' + fmt(e.win) + ' from the jackpot machine', e.p); if (e.win >= 2000 && !e.pot) { banner('Huat Ah!', S.players[e.p].name + ' takes home the winnings', 'huat', e.win); await Wread(1500, 1100); } return; }
   feed('Took home ' + fmt(e.win) + ' from the jackpot machine', e.p);
   closeModal();
   banner('Huat Ah!', H.say(S.players[e.p].name, 'take') + ' home', 'huat', e.win); face(e.p, '🤑');
   await Wread(1500, 1100);
 }
-// The 4D draw: three numbers roll out digit by digit, and your matching digits light up.
+// The 4D pool draw: one number rolls out digit by digit, then the bank's number, then who was closest.
 async function fourShow(e) {
-  const mine = e.res.filter((r) => isHuman(r.p));
-  e.res.forEach((r) => feed(r.win ? '4D ' + r.num + ' wins ' + fmt(r.win) + '!' : '4D ' + r.num + ': no luck', r.p));
-  if (!mine.length) { e.res.filter((r) => r.win).forEach((r) => { floatText(r.p, '4D huat!', '#1f7a45'); face(r.p, '🤑'); }); await W(500); return; }
+  const mine = e.res.filter((r) => isHuman(r.p)), won = e.res.filter((r) => r.win);
+  e.res.forEach((r) => feed(r.win ? '4D ' + r.num + ' takes ' + fmt(r.win) + ' from the pool!' : '4D ' + r.num + ': ' + r.off + ' away', r.p));
+  if (e.rolled) feed('4D: the bank\'s number ' + e.house + ' was closest. The pool rolls over: ' + fmt(e.poolNow));
+  if (!mine.length) { won.forEach((r) => { floatText(r.p, '4D huat!', '#1f7a45'); face(r.p, '🤑'); }); await W(500); return; }
   const box = (d) => [...d].map((c) => `<i>${c}</i>`).join('');
   soft(false);
-  openModal(`<div class="sheet fourDraw"><h2>${e.last ? 'Last 4D draw' : '4D draw'}</h2><div class="prizes">${e.nums.map((n, k) => `<div class="prize"><small>${['1st', '2nd', '3rd'][k]}</small><span class="dg" data-k="${k}">${box('????')}</span></div>`).join('')}</div>
-    <div class="tix">${e.res.map((r) => `<div class="tk4${isHuman(r.p) ? ' me' : ''}" data-p="${r.p}"><span class="tk">${Art.token(S.players[r.p].token)}</span><span class="dg">${box(r.num)}</span><b class="res"></b></div>`).join('')}</div><div class="row"><button class="big" id="ok" style="visibility:hidden">OK</button></div></div>`);
+  openModal(`<div class="sheet fourDraw"><h2>${e.last ? 'Last 4D draw' : '4D draw'}</h2><p class="cabN">Pool ${fmt(e.pool)}. Closest number takes it.</p>
+    <div class="prizes"><div class="prize"><small>Number</small><span class="dg" data-k="0">${box('????')}</span></div></div>
+    <div class="tix">${e.res.map((r) => `<div class="tk4${isHuman(r.p) ? ' me' : ''}" data-p="${r.p}"><span class="tk">${Art.token(S.players[r.p].token)}</span><span class="dg">${box(r.num)}</span><b class="res"></b></div>`).join('')}
+    ${e.last ? '' : `<div class="tk4 bank"><span class="tk">🏦</span><span class="dg">${box(e.house)}</span><b class="res"></b></div>`}</div><div class="row"><button class="big" id="ok" style="visibility:hidden">OK</button></div></div>`);
   const m = modal, sp = Math.max(1, prefs.speed);
-  for (let k = 0; k < 3; k++) {
-    const cells = [...m.querySelectorAll(`.prize .dg[data-k="${k}"] i`)];
-    for (let d = 0; d < 4; d++) {
-      const hit = mine.some((r) => r.num[d] === e.nums[k][d]);
-      if (cells[d]) { if (!calm()) { cells[d].classList.add('roll'); for (let q = 0; q < 4; q++) { cells[d].textContent = Math.floor(Math.random() * 10); await sleep(45 / sp); } cells[d].classList.remove('roll'); } cells[d].textContent = e.nums[k][d]; cells[d].classList.add('in'); if (hit) cells[d].classList.add('hit'); }
-      if (hit) Snd.good(); else Snd.reel();
-      await sleep((hit ? 260 : 90) / sp);
-    }
-    await sleep(260 / sp);
+  const cells = [...m.querySelectorAll('.prize .dg i')];
+  for (let d = 0; d < 4; d++) {
+    const hit = mine.some((r) => r.num[d] === e.num[d]);
+    if (cells[d]) { if (!calm()) { cells[d].classList.add('roll'); for (let q = 0; q < 5; q++) { cells[d].textContent = Math.floor(Math.random() * 10); await sleep(55 / sp); } cells[d].classList.remove('roll'); } cells[d].textContent = e.num[d]; cells[d].classList.add('in'); if (hit) cells[d].classList.add('hit'); }
+    if (hit) Snd.good(); else Snd.reel();
+    await sleep((hit ? 300 : 140) / sp);
   }
+  await sleep(300 / sp);
   e.res.forEach((r) => {
     const row = $(`.tk4[data-p="${r.p}"]`, m); if (!row) return;
-    [...row.querySelectorAll('.dg i')].forEach((c, d) => { if (r.match >= 2 && e.nums[r.k][d] === r.num[d]) c.classList.add('hit'); });
-    $('.res', row).textContent = r.win ? '+' + fmt(r.win) : 'No luck'; row.classList.toggle('won', !!r.win);
+    $('.res', row).textContent = r.win ? '+' + fmt(r.win) : r.off + ' away'; row.classList.toggle('won', !!r.win);
   });
+  const bank = $('.tk4.bank', m); if (bank) { $('.res', bank).textContent = e.houseOff + ' away'; bank.classList.toggle('won', !!e.rolled); }
   const best = mine.slice().sort((a, b) => b.win - a.win)[0];
-  if (best.win) { Snd[best.match >= 3 ? 'jackpot' : 'huat'](); FX.burst(innerWidth / 2, innerHeight / 2, 60, 'coin'); face(best.p, '🤑'); if (best.match >= 3) { FX.fireworks(9); shake(); buzz([80, 60, 300]); $('h2', m).textContent = 'STRIKE 4D!'; } }
+  if (best.win) { Snd[best.win >= 1000 ? 'jackpot' : 'huat'](); FX.burst(innerWidth / 2, innerHeight / 2, 60, 'coin'); face(best.p, '🤑'); if (best.win >= 1000) { FX.fireworks(6); buzz([80, 60, 300]); } $('h2', m).textContent = 'HUAT! You take the pool'; }
+  else if (e.rolled) { Snd.pay(); $('h2', m).textContent = 'Bank wins. Pool rolls over'; }
   else Snd.pay();
   const ok = $('#ok', m); if (ok) ok.style.visibility = '';
-  await new Promise((res) => { let done = false; const fin = () => { if (done) return; done = true; if ($('.fourDraw', modal)) closeModal(); res(); }; if (ok) ok.onclick = fin; setTimeout(fin, best.win ? 6000 : 3000); });
+  await new Promise((res) => { let done = false; const fin = () => { if (done) return; done = true; if ($('.fourDraw', modal)) closeModal(); res(); }; if (ok) ok.onclick = fin; setTimeout(fin, best.win ? 6000 : 3500); });
 }
 
 // ---------------- Online play (room codes) ----------------

@@ -14,6 +14,15 @@ Tick **Steady rent** in Custom Game for a 10- or 25-round game. Leave it off for
 
 Each round ends with a bank payment to every player for their unmortgaged homes. The payment is based on list price, rounded to the nearest $10k per home. A single property earns 1%, a complete set earns 2%, one to four storeys earn 3–6%, and a tower earns 8%. Buildings of three storeys or more charge about 35% less landing rent. News and Huat Hour (the last 3 rounds) affect landing rent only.
 
+## What's new in 2.0
+
+- **A fairer jackpot machine.** Bets are $200k, $400k or $800k. Three durians pay 3x, ang baos 2x, oranges 1.5x, and three kopi give a free Pick 1 of 2 roll. The machine is kinder to whoever is last and stingier to whoever leads.
+- **The pot must drop by $4M.** It starts at $1.5M and drops on a spin somewhere before $4M, so everyone watches it climb. A $800k bet takes all of it, $400k half, $200k a quarter.
+- **Go big is one flip**, only on wins up to $2M.
+- **4D is now a pool.** Every ticket goes into one pool, and the closest number to the draw takes it. If the bank's number is closer, the pool rolls over to the next draw.
+- Why: in 1,500 bot games on 1.9, the jackpot and 4D alone decided the winner in 31% of games, and one player could win over $100M from them. On 2.0 that is 13%, and the most anyone wins from them in a game is about $5M.
+- Online: everyone in a room needs version 2.0.0.
+
 ## What's new in 1.9
 
 - **Jackpot machine:** you start with one spin and get another at every Payday. Bet $500k, $1M or $2M. Three oranges pay 2x, three ang baos 3x, three durians 5x, and 8 8 8 wins the whole pot. Half of every losing bet, plus GST and ERP, grows the pot.
