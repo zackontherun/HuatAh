@@ -1,0 +1,52 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Huat Ah layout check</title>
+<style>body{margin:0;background:#333;font:13px sans-serif;color:#fff}iframe{border:0;background:#000;display:block;margin:6px auto}#log{padding:4px 8px}</style></head><body>
+<div id="log">loading...</div>
+<script>
+// Layout check: opens the game at a phone size and fills the board with a busy mid-game state
+// (big and low cash, every tag, four players, jackpot open, news and a rumour).
+const q = new URLSearchParams(location.search), w = +q.get('w') || 440, h = +q.get('h') || 956, src = q.get('src') || '../index.html';
+const f = document.createElement('iframe'); f.width = w; f.height = h; document.body.appendChild(f);
+const log = (t) => { document.getElementById('log').textContent = t; };
+f.onload = async () => {
+  const win = f.contentWindow, d = win.document, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  for (let n = 0; n < 200 && !d.querySelector('#now'); n++) await sleep(50);
+  d.querySelector('#now').click();
+  for (let n = 0; n < 200 && !(win.__huat && win.__huat.S); n++) await sleep(50);
+  for (let n = 0; n < 60; n++) { const b = d.querySelector('#modal.show .mX') || d.querySelector('#modal.show button'); if (!b) break; b.click(); await sleep(60); }
+  const K = win.__huat, S = K.S, H = K.H;
+  S.round = +q.get('round') || 5; S.turn = 0;
+  const cash = (q.get('cash') || '210,23450,20480,17590').split(',').map(Number);
+  S.players.forEach((p, k) => { p.cash = cash[k]; p.luckOn = true; p.spins = 2; });
+  S.players[1].name = q.get('n2') || 'Player 2';
+  const SK = Object.keys(H.SABS || {}).filter((x) => !H.SABS[x].passive);
+  S.players[0].sabs = SK.slice(0, 1);
+  S.players[1].item = 'taxman'; S.players[1].sabs = SK.slice(0, 2);
+  S.players[2].item = 'shield'; S.players[2].sabs = SK.slice(0, 1);
+  S.players[3].item = 'shortcut'; S.players[3].sabs = SK.slice(0, 2);
+  S.phase = q.get('phase') || 'roll';
+  if (q.get('jail')) S.players[3].jail = true;
+  if (q.get('off')) S.players[2].rentOff = S.round;
+  const props = H.SQ.map((sq, i) => i).filter((i) => H.SQ[i].type === 'prop');
+  props.forEach((i, j) => { S.own[i] = j % 4; S.lvl[i] = j % 3 === 0 ? 2 : 0; });
+  S.luck.pot = +q.get('pot') || 1680;
+  const ni = H.NEWS.findIndex((n) => /ballot/i.test(n.text)); S.news = { idx: ni >= 0 ? ni : 0, until: S.round + 2, g: ['B'], m: 2 };
+  S.rumour = (S.news.idx + 1) % H.NEWS.length;
+  if (q.get('final')) S.round = S.maxRounds - 1;
+  K.sync(); K.renderAll(); K.placeAll && K.placeAll();
+  await sleep(300);
+  // overlap check: any two of these boxes that intersect are reported
+  const boxes = [...d.querySelectorAll('.pl, #acts button, #potSign, #ticker, #race, #spot, #round, #bSpeed, #bMenu')].filter((e) => e.offsetParent);
+  const R = (e) => e.getBoundingClientRect(), hit = [];
+  for (let a = 0; a < boxes.length; a++) for (let b = a + 1; b < boxes.length; b++) {
+    const x = R(boxes[a]), y = R(boxes[b]);
+    if (boxes[a].contains(boxes[b]) || boxes[b].contains(boxes[a])) continue;
+    if (x.left < y.right - 1 && y.left < x.right - 1 && x.top < y.bottom - 1 && y.top < x.bottom - 1) hit.push((boxes[a].id || boxes[a].className) + ' x ' + (boxes[b].id || boxes[b].className));
+  }
+  // text that spills out of its card
+  const spill = [...d.querySelectorAll('.pl *')].filter((e) => { const c = e.closest('.pl'), x = R(e), y = R(c); return x.width && (x.right > y.right + 1 || x.left < y.left - 1 || x.bottom > y.bottom + 1); }).map((e) => (e.className || e.tagName) + ' in ' + e.closest('.pl').id);
+  const cut = [...d.querySelectorAll('.pl .cash, .pl .worth, .pl .nmT')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className + ' "' + e.textContent + '"');
+  log(`${w}x${h} | overlaps: ${hit.length ? hit.join('; ') : 'none'} | spills: ${spill.length ? spill.join('; ') : 'none'} | cut off: ${cut.length ? cut.join('; ') : 'none'}`);
+  document.title = 'DONE';
+};
+f.src = src + (src.includes('?') ? '&' : '?') + 'nostats=1';
+</script></body></html>
