@@ -62,13 +62,13 @@ async function drive(win, doc, maxSteps = 6000, choose = {}) {
 }
 
 for (const [w, h] of [[747, 253], [932, 430], [390, 844]]) {
-  test(`full game at ${w}x${h} with a human and 2 bots, no script errors`, async () => {
+  test(`full game at ${w}x${h} with a human and 3 bots, no script errors`, async () => {
     const { win, doc, errors } = await boot(w, h, { len: 15 });
     assert.ok(doc.querySelector('#setup #go'), 'setup screen shows');
     doc.querySelector('#setup #go').click();
     await sleep(5);
     assert.strictEqual(doc.querySelectorAll('.cell').length, 36);
-    const r = await drive(win, doc, 20000, { extras: true });
+    const r = await drive(win, doc, 32000, { extras: true });
     const S = win.__huat.S;
     console.log(w + 'x' + h, JSON.stringify(r), 'phase', S && S.phase, 'round', S && S.round);
     assert.strictEqual(S.phase, 'over', 'game finished');
@@ -166,9 +166,66 @@ test('BTO Ballot game at iPhone size plays to the end with the ballot sheet and 
   doc.querySelector('#setup #go').click();
   await sleep(5);
   assert.ok(doc.querySelector('#modal.show .sheet.ballot'), 'ballot sheet shows');
-  assert.strictEqual(win.__huat.S.own.filter((o) => o >= 0).length, 6);
-  const r = await drive(win, doc, 20000, { extras: true });
+  assert.strictEqual(win.__huat.S.own.filter((o) => o >= 0).length, 8);
+  const r = await drive(win, doc, 32000, { extras: true });
   assert.strictEqual(win.__huat.S.phase, 'over', JSON.stringify(r));
   assert.deepStrictEqual(errors, []);
   await win.happyDOM.close();
+});
+
+test('1.8 danger lights, deal warning, half-price bail, and no banner over a sheet', async () => {
+  const { win, doc, errors } = await boot(390, 844, { tut: 1, speed: 400 });
+  const get = (q) => doc.querySelector(q);
+  try {
+    get('#setup #go').click();
+    const game = win.__huat, s = game.S;
+    assert.strictEqual(s.players.length, 4, 'four players by default');
+    s.own.fill(-1); s.players.forEach((p) => { p.pos = 0; }); s.players[0].token = 0;
+    [6, 8, 9].forEach((i) => { s.own[i] = 1; s.lvl[i] = 4; });
+    game.sync(); game.renderAll();
+    assert.ok(get('#board').classList.contains('danger'));
+    assert.deepStrictEqual([...doc.querySelectorAll('.cell.deadly')].map((c) => +c.dataset.i), [6, 8, 9]);
+    assert.match(get('#msg .tx').textContent, /Danger ahead: 39% chance of paying up to/);
+    assert.ok(get('#acts [data-k="roll"]').classList.contains('hot'));
+    assert.strictEqual(doc.querySelectorAll('#city [data-b]').length, 3, 'three buildings in the city');
+    // roll into it: lights go off again when the turn's events are done
+    await game.act(game.H.roll);
+    assert.ok(!doc.querySelector('.cell.deadly') || game.S.again);
+    // deal offer that hands over a set
+    s.own.fill(-1); s.lvl.fill(0); s.own[6] = s.own[8] = 1; s.own[9] = 0;
+    s.turn = 1; s.phase = 'deal'; s.proposal = { from: 1, to: 0, give: [], get: [9], cashGive: 2000, cashGet: 0, bot: true };
+    doc.querySelector('#modal').classList.remove('show');
+    get('#banner').className = 'show bad';
+    game.next();
+    assert.match(get('.dealNote.bad').textContent, /Ah Beng completes BTO North East/);
+    assert.strictEqual(get('#banner').className, '', 'the banner makes way for the sheet');
+    get('#n').click(); await sleep(20);
+    // Soft-Boiled pays half to leave Tekong
+    s.turn = 0; s.phase = 'roll'; s.again = false; s.players[0].token = 9; s.players[0].jail = true; s.players[0].pos = 13; s.players[0].cash = 300;
+    doc.querySelector('#modal').classList.remove('show');
+    game.sync(); game.renderAll();
+    const bail = get('#acts [data-k="bail"]');
+    assert.match(bail.textContent, /\$250k/); assert.strictEqual(bail.disabled, false);
+    assert.deepStrictEqual(errors, []);
+  } finally { await win.happyDOM.close(); }
+});
+
+test('1.8 Play now: 4 players, first game is simpler, and the results tell a moment', async () => {
+  const { win, doc, errors } = await boot(390, 844, { tut: 1, speed: 400 });
+  try {
+    doc.querySelector('#setup #back').click();
+    doc.querySelector('#now').click(); await sleep(5);
+    const game = win.__huat, s = game.S;
+    assert.strictEqual(s.players.length, 4); assert.strictEqual(s.simple, true);
+    s.own[6] = s.own[8] = s.own[9] = 1; [6, 8, 9].forEach((i) => { s.lvl[i] = 5; });
+    s.players[0].pos = 0; game.H.roll(s, [3, 3]);
+    s.round = 15; if (s.phase === 'debt') game.H.giveUp(s); if (s.phase !== 'over') game.H.finish(s, []);
+    doc.querySelector('#modal').classList.remove('show'); game.sync(); game.next();
+    assert.ok(doc.querySelector('.sheet.over .mom strong').textContent.length > 1);
+    assert.match(doc.querySelector('.unlock').textContent, /Unlocked/);
+    assert.strictEqual(JSON.parse(win.localStorage.getItem('huat.prefs.v1')).done, 1);
+    doc.querySelector('#again').click(); await sleep(5);
+    assert.strictEqual(win.__huat.S.simple, false, 'the rematch has everything');
+    assert.deepStrictEqual(errors, []);
+  } finally { await win.happyDOM.close(); }
 });

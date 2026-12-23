@@ -29,8 +29,8 @@ const W = (ms) => sleep(ms / (prefs.speed * (fastNow ? BOT_X : 1)));
 const Wread = (ms, min) => sleep(Math.max(ms / (prefs.speed * (fastNow ? BOT_X : 1)), min));
 const SLOW_EV = new Set(['news', 'rumour', 'wild', 'gamble', 'gambleResult', 'set', 'finalRound', 'card', 'angpick', 'proposal', 'over', 'bankrupt', 'useItem', 'shield', 'auction', 'aucEnd', 'sab', 'sabGet', 'stall', 'choice', 'rentOff']);
 function routine(e) {
-  if (!S || isHuman(S.turn) || SLOW_EV.has(e.t) || e.t === 'move') return false;
-  if (e.t === 'rent' || e.t === 'cash' || e.t === 'banner') return !(isHuman(e.to) || isHuman(e.p)) && !(lastRent && (isHuman(lastRent.to) || lastRent.amt >= BIG_RENT));
+  if (!S || isHuman(S.turn) || SLOW_EV.has(e.t) || e.t === 'move' || (e.t === 'dice' && e.risk)) return false;
+  if (e.t === 'rent' || e.t === 'cash' || e.t === 'banner') return !(isHuman(e.to) || isHuman(e.p)) && !(lastRent && (isHuman(lastRent.to) || lastRent.pain > 1));
   return true;
 }
 
@@ -142,7 +142,14 @@ const Snd = (() => {
       }
     },
     // soft wooden tick for each step
-    step() { bell(880, { d: 0.09, v: 0.07, partials: [[2.4, 0.2]], rv: 0.2 }); hiss({ d: 0.02, v: 0.06, f: 3500, q: 3, rv: 0 }); },
+    step(p = 1) { bell(880 * p, { d: 0.09, v: 0.07, partials: [[2.4, 0.2]], rv: 0.2 }); hiss({ d: 0.02, v: 0.06, f: 3500, q: 3, rv: 0 }); },
+    // danger roll: a heartbeat, the hit, and the breath of relief
+    heart(v = 0.42) { thump(62, { d: 0.16, v }); thump(52, { at: 0.17, d: 0.2, v: v * 0.75 }); },
+    slam() { thump(48, { d: 0.7, v: 0.6 }); thump(95, { d: 0.25, v: 0.4 }); hiss({ d: 0.5, v: 0.3, f: 900, sweep: -700, q: 0.6, type: 'lowpass', rv: 0.8 }); },
+    heng() { hiss({ d: 0.45, v: 0.12, f: 2600, sweep: -2000, q: 0.7, rv: 0.5 }); [523, 659, 784, 1046].forEach((f, i) => bell(f, { at: 0.12 + i * 0.07, d: 0.5, v: 0.1, type: 'triangle', rv: 0.8 })); },
+    // a tower going up: rising knocks, then a bright chord
+    tower() { for (let i = 0; i < 6; i++) { thump(150 + i * 35, { at: i * 0.09, d: 0.08, v: 0.22 }); hiss({ at: i * 0.09, d: 0.03, v: 0.12, f: 1800 + i * 300, q: 2 }); } [784, 988, 1175, 1568].forEach((f, i) => bell(f, { at: 0.56 + i * 0.04, d: 0.9, v: 0.09, rv: 0.9 })); },
+    firework() { hiss({ d: 0.35, v: 0.06, f: 700, sweep: 2600, q: 3, rv: 0.3 }); hiss({ at: 0.36, d: 0.7, v: 0.22, f: 2400, sweep: -1900, q: 0.5, rv: 0.9 }); thump(80, { at: 0.36, d: 0.25, v: 0.25 }); },
     coin() { coinRing(0); },
     // a few coins falling: payday / rent received
     coins() { for (let i = 0; i < 5; i++) coinRing(i * 0.06 + Math.random() * 0.03, 0.07); },
@@ -174,7 +181,7 @@ const Snd = (() => {
 const FX = (() => {
   const cv = $('#fx'); let cx = null;
   try { cx = cv.getContext('2d'); } catch (e) { cx = null; }
-  if (!cx) return { burst() {} };
+  if (!cx) return { burst() {}, fireworks() {} };
   let parts = [], raf = 0;
   function size() { const d = Math.min(devicePixelRatio || 1, 2); cv.width = innerWidth * d; cv.height = innerHeight * d; cx.setTransform(d, 0, 0, d, 0, 0); }
   addEventListener('resize', size); size();
@@ -196,13 +203,29 @@ const FX = (() => {
         const w = Math.abs(Math.cos(p.rot)) * p.r + 1;
         cx.fillStyle = '#ffcc33'; cx.strokeStyle = '#a86f00'; cx.lineWidth = 1.5;
         cx.beginPath(); cx.ellipse(0, 0, w, p.r, 0, 0, 7); cx.fill(); cx.stroke();
-      } else { cx.rotate(p.rot); cx.fillStyle = p.c; cx.fillRect(-p.r / 2, -p.r / 4, p.r, p.r / 2); }
+      } else if (p.kind === 'spark') { cx.fillStyle = p.c; cx.beginPath(); cx.arc(0, 0, Math.max(0.6, p.life / 22), 0, 7); cx.fill(); p.vy -= 0.24; p.vx *= 0.97; }
+      else { cx.rotate(p.rot); cx.fillStyle = p.c; cx.fillRect(-p.r / 2, -p.r / 4, p.r, p.r / 2); }
       cx.restore();
     });
     raf = parts.length ? requestAnimationFrame(tick) : (cx.clearRect(0, 0, innerWidth, innerHeight), 0);
   }
-  return { burst };
+  // fireworks over the city: n rockets, one after another
+  function fireworks(n = 5, box = { x: 0, y: 0, w: innerWidth, h: innerHeight }) {
+    if (calm()) return;
+    for (let k = 0; k < n; k++) setTimeout(() => {
+      const x = box.x + box.w * (0.12 + Math.random() * 0.76), y = box.y + box.h * (0.12 + Math.random() * 0.4), c = ['#ffd24a', '#ff6b6b', '#7ee0ff', '#b9ff8a', '#ff9df0'][k % 5];
+      Snd.firework();
+      setTimeout(() => {
+        for (let i = 0; i < 46; i++) { const a = i / 46 * Math.PI * 2, v = 3.2 + (i % 3) * 1.5; parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 1, r: 5, life: 44 + Math.random() * 26, rot: a, kind: 'spark', c }); }
+        if (!raf) raf = requestAnimationFrame(tick);
+      }, 360);
+    }, k * 380 / Math.min(prefs.speed, 4));
+  }
+  return { burst, fireworks };
 })();
+const calm = () => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } };
+// A short buzz on phones that can. Never needed to follow the game.
+const buzz = (p) => { try { if (prefs.sound && navigator.vibrate && !calm()) navigator.vibrate(p); } catch (e) { /* ignore */ } };
 
 // ---------------- Layout ----------------
 const board = $('#board');
@@ -233,6 +256,7 @@ function buildBoard() {
   cw = Math.min(cw, Math.round(ch * 1.6));
   cw = Math.max(cw, 20); ch = Math.max(ch, 20);
   L.cw = cw; L.ch = ch; L.cs = Math.min(cw, ch);
+  L.mw = (C - 2) * cw - GAP; L.mh = (R - 2) * ch - GAP; CITY.sig = '';
   const u = L.cs, fs = Math.max(9, Math.min(13, Math.round(Math.min(cw * 0.19, ch * 0.21))));
   const root = document.documentElement.style;
   root.setProperty('--cs', u + 'px'); root.setProperty('--u', u + 'px'); root.setProperty('--fs', fs + 'px');
@@ -249,7 +273,7 @@ function buildBoard() {
   const mw = (C - 2) * cw - GAP, mh = (R - 2) * ch - GAP;
   const tight = L.land && (mh < 230 || mw < 620);
   const wideFeed = L.land && !tight && mw >= 620 && mh >= 300;
-  h += `<div id="mid" class="${L.land ? '' : 'port'}${tight ? ' tight' : ''}${wideFeed ? ' wide' : ''}" style="left:${cw + GAP / 2}px;top:${ch + GAP / 2}px;width:${mw}px;height:${mh}px">${Art.skyline()}<div id="title">Huat Ah!</div>
+  h += `<div id="mid" class="${L.land ? '' : 'port'}${tight ? ' tight' : ''}${wideFeed ? ' wide' : ''}" style="left:${cw + GAP / 2}px;top:${ch + GAP / 2}px;width:${mw}px;height:${mh}px"><div id="city"></div><div id="title">Huat Ah!</div>
     <div id="hudTop"><div id="players"></div><div id="tools"><span id="round"></span><button id="bSpeed" aria-label="Game speed">${prefs.speed}x</button><button id="bMenu" aria-label="Menu">${Art.svg(MENU_IC, '0 0 24 24')}</button></div></div>
     <div id="ticker"></div><div id="race"></div><div id="spot"></div>
     <div id="hudMain"><div id="dice"></div><div id="center"><div id="msg"><span class="who"></span><span class="tx"></span></div><div id="acts"></div></div></div>
@@ -320,6 +344,7 @@ function renderCells() {
         el.dataset.level = l;
         el.classList.toggle('built', l > 0);
         el.querySelector('.ic').innerHTML = l ? Art.building(l, H.GROUPS[q.group].color) : '';
+        el.querySelector('.nm').style.fontSize = ''; fitText(el);
       }
     } else if (q.type === 'mrt') { band.style.background = H.MRT_COLORS[q.line]; band.innerHTML = ''; } else band.style.display = 'none';
     const o = S.own[i];
@@ -341,13 +366,124 @@ function renderCells() {
     const nm = S.news && q.type === 'prop' && S.news.g.includes(q.group) ? S.news.m : 1;
     el.classList.toggle('nup', nm > 1); el.classList.toggle('ndown', nm < 1);
   });
+  renderCity();
   renderDanger();
 }
-// Danger zone: before a human rolls, light up the squares 2 to 12 steps ahead; red where someone else collects rent
-const ODDS = [0, 0, 1, 2, 3, 4, 5, 6, 5, 4, 3, 2, 1];
+// The city in the middle: every home a player owns stands there in their colour, and grows as they build.
+// The sky follows the game: day, golden hour past the halfway mark, night for the double-rent rounds.
+const CITY = { sig: '', lvl: {}, hold: false, towers: {} };
+const PROPS = H.SQ.filter((q) => q.type === 'prop').map((q) => q.i);
+function skyNow(s = S) {
+  if (!s.maxRounds) return 'day';
+  if (H.finalRound(s) || s.round > s.maxRounds) return 'night';
+  return s.round > s.maxRounds * 0.55 ? 'gold' : 'day';
+}
+function cityItems(s, was) {
+  return PROPS.map((i, slot) => {
+    const o = s.own[i]; if (o < 0) return null;
+    const q = H.SQ[i], lvl = s.lvl[i];
+    const from = !was || was[i] === lvl ? null : was[i] == null ? -1 : was[i] < lvl ? was[i] : null;
+    return { i, slot, lvl, tier: H.GROUPS[q.group].tier, own: s.players[o].color, col: H.GROUPS[q.group].color, from };
+  }).filter(Boolean);
+}
+function renderCity() {
+  const el = $('#city'), mid = $('#mid'); if (!el || !S || CITY.hold) return;
+  const sky = skyNow();
+  const sig = sky + '|' + L.mw + 'x' + L.mh + '|' + PROPS.map((i) => S.own[i] + ':' + S.lvl[i]).join();
+  if (sig === CITY.sig) return;
+  const was = CITY.sig ? CITY.lvl : null; // new game or redrawn board: nothing to animate
+  CITY.sig = sig;
+  const h = Math.round(L.mh * (L.land ? 0.5 : 0.27));
+  el.style.height = h + 'px'; mid.style.setProperty('--city', h + 'px');
+  mid.dataset.sky = sky;
+  el.innerHTML = Art.city(Math.round(L.mw), h, cityItems(S, was), sky);
+  CITY.lvl = {}; PROPS.forEach((i) => { if (S.own[i] >= 0) CITY.lvl[i] = S.lvl[i]; });
+}
+
+// Storeys built from the Property sheet go up once the sheet is out of the way, so you see them rise.
+const BUILT = new Map();
+function showBuilt() {
+  CITY.hold = false;
+  if (!BUILT.size || !S) return;
+  const list = [...BUILT.keys()].filter((i) => S.lvl[i] > 0); BUILT.clear();
+  renderCity();
+  let top = null;
+  list.forEach((i, n) => setTimeout(() => {
+    if (!S) return;
+    growAt(i); floatAt(i, 'Rent ' + fmt(H.landingRent(S, i, 7)), '#1f7a45');
+    if (S.lvl[i] < 5) Snd.build();
+  }, n * 160 / Math.min(prefs.speed, 4)));
+  list.forEach((i) => { if (S.lvl[i] === 5 && !CITY.towers[i]) { CITY.towers[i] = 1; if (top == null || S.lvl[i] >= S.lvl[top]) top = i; } });
+  if (top != null) { Snd.tower(); banner('Tower up!', H.SQ[top].name + ' now charges ' + fmt(H.landingRent(S, top, 7)), 'huat'); }
+}
+
+// ---------------- Danger rolls ----------------
+// When the next roll could land on a big rent, the board dims and only the deadly squares stay lit.
+// Before a person rolls it is a warning; during the roll it is the show (STAGE).
+const ODDS = H.ODDS;
+let STAGE = null;
+function lightsOff() {
+  board.classList.remove('danger', 'huge', 'rolling');
+  board.querySelectorAll('.cell.deadly').forEach((c) => c.classList.remove('deadly', 'past'));
+}
+function lightsOn(risk, rolling) {
+  lightsOff();
+  board.classList.add('danger'); board.classList.toggle('huge', risk.pain > 1); board.classList.toggle('rolling', !!rolling);
+  risk.at.forEach((x) => { const c = $('#c' + x.i); if (c) c.classList.add('deadly'); });
+}
+const chanceText = (risk) => Math.max(1, Math.round(risk.chance / 36 * 100)) + '%';
+const dangerNow = () => {
+  if (!S || busy || !isHuman(S.turn) || !(S.phase === 'roll' || (S.phase === 'end' && S.again))) return null;
+  return H.dangers(S, S.turn);
+};
+// Camera: lean in on a square. camera(-1) goes back to the whole board.
+function camera(i, z = 1.14) {
+  if (i < 0 || calm()) { board.style.transform = ''; return; }
+  const b = cellBox(i);
+  board.style.transformOrigin = (b.x + b.w / 2) + 'px ' + (b.y + b.h / 2) + 'px';
+  board.style.transform = 'scale(' + z + ')';
+}
+function stageOff() { if (!STAGE) return; STAGE = null; lightsOff(); camera(-1); }
+// Start of a danger roll: lights down, the odds, a heartbeat or a drumroll, and only then the dice.
+async function stageOn(e) {
+  const r = e.risk, me = isHuman(e.p), n = r.at.length;
+  STAGE = { risk: r, p: e.p };
+  lightsOn(r, true);
+  msg((me ? '' : S.players[e.p].name + ': ') + chanceText(r) + ' chance to pay ' + (n > 1 ? 'up to ' : '') + fmt(r.max) + '!');
+  const owners = new Set(r.at.map((x) => S.own[x.i]));
+  const mine = [...owners].some((o) => isHuman(o));
+  if (r.pain > 1) { Snd.drumroll(0.9 / Math.min(prefs.speed, 4)); await W(me || mine ? 1150 : 850); }
+  else { Snd.heart(); await W(550); }
+}
+// The narrow escape gets its moment too: yours, or the one that got away from your tower.
+async function stageMiss() {
+  const { risk, p } = STAGE, m = risk.miss;
+  if (!m) { stageOff(); return; }
+  const place = H.SQ[m.i].name, steps = m.by + (m.by === 1 ? ' step' : ' steps'), close = m.by <= 2;
+  camera(-1);
+  if (isHuman(p) && (close || risk.pain > 1)) {
+    banner('HENG AH!', close ? 'Missed ' + place + ' by ' + steps + '. ' + fmt(m.amt) + ' saved!' : 'Slipped past ' + fmt(risk.max) + ' of rent!', 'heng');
+    face(p, '😮‍💨'); feed('Heng ah! Missed ' + fmt(m.amt) + ' at ' + place + ' by ' + steps, p);
+    lightsOff(); await W(1350);
+  } else if (isHuman(m.to) && close) {
+    banner('SO CLOSE!', S.players[p].name + ' missed your ' + place + ' by ' + steps, 'close');
+    face(p, '😮‍💨'); face(m.to, '😩'); botSay(p, 'heng', true); feed('Missed ' + place + ' (' + fmt(m.amt) + ') by ' + steps, p);
+    lightsOff(); await W(1250);
+  } else {
+    lightsOff(); face(p, '😮‍💨');
+    if (close) { floatAt(m.i, 'Heng ah!', '#1f7a45'); botSay(p, 'heng'); feed('Heng ah! Missed ' + fmt(m.amt) + ' at ' + place + ' by ' + steps, p); }
+    await W(350);
+  }
+  stageOff();
+}
+// Before a person rolls: mark the squares 2 to 12 steps ahead, or the full danger lights when a big rent is in reach.
 function renderDanger() {
   board.querySelectorAll('.cell.dz').forEach((c) => { c.classList.remove('dz', 'risk', 'mine'); c.style.removeProperty('--dzo'); });
-  if (!S || busy || S.phase !== 'roll') return;
+  if (!STAGE) lightsOff();
+  if (!S || busy || STAGE) return;
+  const risk = dangerNow();
+  if (risk) { lightsOn(risk, false); tip('danger', 'Red squares mean big rent. If you have Pick 1 of 2 rolls, use it to dodge them.'); }
+  if (S.phase !== 'roll') return;
   const k = S.turn, p = S.players[k];
   if (!p || !isHuman(k) || p.jail || p.out) return;
   const pos = disp.pos[k] != null ? disp.pos[k] : p.pos;
@@ -395,7 +531,7 @@ function renderPlayers() {
   const el = $('#players'); if (!el) return;
   const final = H.finalRound(S);
   const round = $('#round');
-  round.textContent = final ? 'Final · 2× rent' : 'Round ' + (S.maxRounds ? Math.min(S.round, S.maxRounds) + '/' + S.maxRounds : S.round);
+  round.textContent = H.lastRound(S) ? 'Final · 2× rent' : 'Round ' + (S.maxRounds ? Math.min(S.round, S.maxRounds) + '/' + S.maxRounds : S.round) + (final ? ' · 2×' : '');
   round.classList.toggle('final', final);
   const rk = ranks(), ORD = ['1st', '2nd', '3rd', '4th'];
   el.innerHTML = S.players.map((p, k) => `<div class="pl${k === S.turn && S.phase !== 'over' ? ' on' : ''}${k === spotK ? ' pick' : ''}${p.out ? ' out' : ''}" id="pl${k}" style="--pc:${p.color}"><div class="tk">${Art.token(p.token)}${p.out ? '' : `<span class="rk r${rk[k]}">${ORD[rk[k]]}</span>`}</div><div><div class="nm">${esc(p.name)}${p.jail ? '<span class="tag jail">Tekong</span>' : ''}</div><div class="cash${!p.out && disp.cash[k] < 500 ? ' low' : ''}">${p.out ? 'Bankrupt' : 'Cash ' + fmt(disp.cash[k] ?? p.cash)}${p.out ? '' : `<span class="cnt">${Art.svg(IC_HOUSE, '0 0 24 24')}${S.own.filter((o) => o === k).length}</span>`}${p.item && !p.out ? `<span class="tag itm i-${p.item}">${ITEM_SHORT[p.item]}</span>` : ''}${!p.out && p.sabs && p.sabs.length ? `<span class="tag sabt" title="Sabotage cards">${p.sabs.length}✋</span>` : ''}${!p.out && p.rentOff >= S.round ? '<span class="tag off">No rent</span>' : ''}${!p.out && p.stall ? '<span class="tag off">MRT down</span>' : ''}</div></div></div>`).join('');
@@ -433,7 +569,7 @@ function renderRace() {
   const left = S.maxRounds ? S.maxRounds - S.round : 0, final = H.finalRound(S);
   const lead = alive[0].p.name === 'You' ? 'You lead' : alive[0].p.name + ' leads';
   el.className = final ? 'final' : '';
-  el.innerHTML = `<div class="rbar">${alive.map((x) => `<span style="flex:${x.v / tot};background:${x.p.color}" title="${esc(x.p.name)} ${fmt(x.v)}"></span>`).join('')}</div><span class="rtx">${gap < 50 ? 'Neck and neck!' : esc(lead) + ' by ' + fmt(gap)}${final ? ' \u00b7 final round' : left > 0 ? ' \u00b7 ' + left + (left === 1 ? ' round' : ' rounds') + ' left' : ''}</span>`;
+  el.innerHTML = `<div class="rbar">${alive.map((x) => `<span style="flex:${x.v / tot};background:${x.p.color}" title="${esc(x.p.name)} ${fmt(x.v)}"></span>`).join('')}</div><span class="rtx">${gap < 50 ? 'Neck and neck!' : esc(lead) + ' by ' + fmt(gap)}${H.lastRound(S) ? ' \u00b7 final round' : left > 0 ? ' \u00b7 ' + left + ' to go' : ''}</span>`;
 }
 function renderAll() { renderRace(); renderCells(); renderPlayers(); setDice(S.dice, false); renderActs(); renderSpot(); renderFeed(); renderTicker(); }
 // isHuman means 'played on this phone'. Online, other people's seats count as remote.
@@ -458,6 +594,7 @@ function autoEnd(btn) {
   if (sp) sp.textContent = 'End turn (' + n + ')';
   autoEndT = setInterval(tickF, 1000);
 }
+const dangerMsg = (risk) => (humans() > 1 ? S.players[S.turn].name + ', danger' : 'Danger') + ' ahead: ' + chanceText(risk) + ' chance of paying ' + (risk.at.length > 1 ? 'up to ' : '') + fmt(risk.max);
 function renderActs() {
   stopAutoEnd();
   const a = $('#acts'); if (!a) return;
@@ -498,11 +635,12 @@ function renderActs() {
     if (p.jail) {
       msg((humans() > 1 ? p.name + ', you are' : 'You are') + ' in Tekong. Roll doubles to book out.');
       b('Roll doubles', () => act(H.roll), 'big go', false, 'roll', IC_DIE);
-      b('Pay ' + fmt(H.BAIL), () => act(H.jailPay), 'sm', p.cash < H.BAIL, 'bail');
+      b('Pay ' + fmt(H.bailFor(S, S.turn)), () => act(H.jailPay), 'sm', p.cash < H.bailFor(S, S.turn), 'bail');
       if (p.free) b('Use letter', () => act(H.jailCard), 'sm', false, 'letter');
     } else {
-      msg(S.again ? 'Doubles! Roll again.' : (humans() > 1 ? p.name + ', tap Roll' : 'Your turn, tap Roll'));
-      b(S.again ? 'Roll again' : 'Roll', () => act(H.roll), 'big go', false, 'roll', IC_DIE);
+      const risk = dangerNow();
+      msg(risk ? dangerMsg(risk) : S.again ? 'Doubles! Roll again.' : (humans() > 1 ? p.name + ', tap Roll' : 'Your turn, tap Roll'));
+      b(S.again ? 'Roll again' : 'Roll', () => act(H.roll), 'big go' + (risk ? ' hot' : ''), false, 'roll', IC_DIE);
       if (p.item && p.item !== 'shield') b('Use ' + H.ITEMS[p.item].name, () => act(H.useItem), 'sm item', false, 'item');
       if ((p.pick2 || p.coe > 0) && !p.stall && !S.again) b(p.pick2 ? 'Pick 1 of 2 rolls' : 'COE pick 1 of 2 (' + p.coe + ')', twoInfo, 'sm two', false, 'two', IC_DIE);
     }
@@ -510,8 +648,9 @@ function renderActs() {
     extras();
   } else if (S.phase === 'end') {
     if (S.again) {
-      msg('Doubles! Roll again.');
-      b('Roll again', () => act(CMD_X.rollAgain), 'big go', false, 'roll', IC_DIE);
+      const risk = dangerNow();
+      msg(risk ? 'Doubles! ' + dangerMsg(risk) : 'Doubles! Roll again.');
+      b('Roll again', () => act(CMD_X.rollAgain), 'big go' + (risk ? ' hot' : ''), false, 'roll', IC_DIE);
       if (!p.jail && p.item && p.item !== 'shield') b('Use ' + H.ITEMS[p.item].name, () => act(CMD_X.itemAgain), 'sm item', false, 'item');
     }
     else {
@@ -556,40 +695,55 @@ function floatText(k, text, color) {
   f.style.left = x - 30 + 'px'; f.style.top = y - 4 + 'px';
   document.body.appendChild(f); setTimeout(() => f.remove(), 1400);
 }
-function banner(text, sub, kind) {
+function hideBanner() { const b = $('#banner'); if (b) b.className = ''; }
+function banner(text, sub, kind, amt) {
   const b = $('#banner');
   b.className = ''; void b.offsetWidth;
+  const am = b.querySelector('i'); am.style.display = amt ? '' : 'none';
+  if (amt) { am.textContent = fmt(0); countUp(am, amt, 120, 700 / Math.min(prefs.speed, 4)); }
   b.querySelector('b').textContent = text; b.querySelector('span').textContent = sub || '';
   b.querySelector('span').style.display = sub ? '' : 'none';
   const long = (sub || '').length > 28;
-  b.style.animationDuration = long ? '3.2s' : '1.6s';
+  b.style.animationDuration = amt ? '2.2s' : kind === 'heng' || kind === 'close' ? '1.9s' : long ? '3.2s' : '1.6s';
   b.className = 'show ' + (kind || '');
   if (kind === 'huat') { Snd.huat(); FX.burst(innerWidth / 2, innerHeight / 2, 60, 'coin'); }
+  else if (kind === 'heng') { Snd.heng(); FX.burst(innerWidth / 2, innerHeight / 2, 26, 'confetti'); }
   else if (kind === 'good') { Snd.good(); FX.burst(innerWidth / 2, innerHeight / 2, 50, 'confetti'); }
   else Snd.bad();
 }
 function shake() { const a = $('#stage'); a.classList.remove('shake'); void a.offsetWidth; a.classList.add('shake'); }
+function growAt(i) { const c = $('#c' + i); if (!c) return; c.classList.remove('grow'); void c.offsetWidth; c.classList.add('grow'); const r = c.getBoundingClientRect(); FX.burst(r.left + r.width / 2, r.bottom - 6, 8, 'confetti'); }
 function pulse(i) { const c = $('#c' + i); if (!c) return; c.classList.remove('pulse'); void c.offsetWidth; c.classList.add('pulse'); }
 function hl(i) { board.querySelectorAll('.cell.hl').forEach((c) => c.classList.remove('hl')); if (i >= 0) { const c = $('#c' + i); if (c) c.classList.add('hl'); } }
 
 let lastRent = null;
-const BIG_RENT = 3000;
 const BIG_LINES = ['Walao eh, I pay you rent until can buy another house already.', 'There goes my retirement. And my children\'s retirement.', 'Can I pay in NTUC vouchers?', 'Better I go and stay in Johor.', 'Aiyo, my CPF crying now.'];
-// Huge rent gets a moment: slow build-up, money flying from payer to landlord, both react.
+// Big rent gets a moment: lights on the square, the slam, money flying from payer to landlord, both react.
 async function bigRent(e) {
   const from = $('#pl' + e.p), to = $('#pl' + e.to), c = $('#c' + e.i);
-  pulse(e.i); shake(); Snd.bad();
-  { const o = S.players[e.to].name; msg('Uh oh... ' + H.SQ[e.i].name + ' belongs to ' + (o === 'You' ? 'you' : o) + '!'); }
-  await W(700);
+  const huge = e.pain > 1, me = isHuman(e.p), mine = isHuman(e.to) && !me, names = S.players;
+  e.shown = huge || me || mine;
+  if (e.shown) {
+    if (!STAGE) { STAGE = { risk: { at: [{ i: e.i }], pain: e.pain || 1, hit: true }, p: e.p }; lightsOn(STAGE.risk, true); }
+    if (huge) camera(e.i, 1.24);
+    Snd.heart(0.55); msg('Uh oh... ' + H.SQ[e.i].name + ' belongs to ' + (names[e.to].name === 'You' ? 'you' : names[e.to].name) + '!');
+    await W(huge ? 600 : 350);
+  }
+  Snd.slam(); shake(); pulse(e.i); if (me || mine) buzz(huge ? [90, 50, 200] : 90);
   if (from && to) {
     const a = from.getBoundingClientRect(), b = to.getBoundingClientRect();
-    for (let n = 0; n < 9; n++) setTimeout(() => flyCoin(a.left + a.width / 2, a.top + a.height / 2, b.left + b.width / 2, b.top + b.height / 2), n * 70);
+    for (let n = 0; n < (huge ? 14 : 7); n++) setTimeout(() => flyCoin(a.left + a.width / 2, a.top + a.height / 2, b.left + b.width / 2, b.top + b.height / 2), n * 60);
   } else if (c) { const r = c.getBoundingClientRect(); FX.burst(r.left + r.width / 2, r.top + r.height / 2, 40, 'coin'); }
   Snd.coins();
-  banner('WALAO!', S.players[e.p].name + (e.p != null && S.players[e.p].name === 'You' ? ' pay ' : ' pays ') + fmt(e.amt) + ' rent!', isHuman(e.to) && !isHuman(e.p) ? 'huat' : 'bad');
-  if (!isHuman(e.p)) botTalk(e.p, BIG_LINES[Math.floor(Math.random() * BIG_LINES.length)]);
+  if (e.shown) {
+    const place = H.SQ[e.i].name;
+    if (mine) banner('HUAT AH!', names[e.p].name + ' pays you for ' + place, 'huat', e.amt);
+    else banner('WALAO!', me ? 'You pay ' + (names[e.to].name === 'You' ? 'yourself' : names[e.to].name) + ' for ' + place : names[e.p].name + ' pays ' + names[e.to].name, 'bad', e.amt);
+  }
+  if (!me) botTalk(e.p, BIG_LINES[Math.floor(Math.random() * BIG_LINES.length)]);
   if (!isHuman(e.to)) setTimeout(() => botSay(e.to, 'gotRent', true), 900 / prefs.speed);
-  await W(1600);
+  await W(e.shown ? (huge ? 2100 : 1500) : 700);
+  stageOff();
 }
 function flyCoin(x0, y0, x1, y1) {
   const d = document.createElement('div');
@@ -603,17 +757,29 @@ async function play(ev) {
   for (const e of ev) {
     fastNow = routine(e);
     switch (e.t) {
-      case 'dice': if (H.finalRound(S) && !fastNow) { msg(S.players[e.p].name + ' rolls in the final round...'); Snd.drumroll(0.8); await W(850); } Snd.dice(); setDice(e.d, true); msg(S.players[e.p].name + ' rolled ' + (e.d[0] + e.d[1]) + (e.d[0] === e.d[1] ? ', doubles!' : '')); feed('Rolled ' + (e.d[0] + e.d[1]) + (e.d[0] === e.d[1] ? ' (doubles)' : ''), e.p); await W(isHuman(e.p) ? 650 : 850); break;
+      case 'dice': if (e.risk) await stageOn(e); else if (H.lastRound(S) && !fastNow) { msg(S.players[e.p].name + ' rolls in the final round...'); Snd.drumroll(0.8); await W(850); } Snd.dice(); setDice(e.d, true); msg(S.players[e.p].name + ' rolled ' + (e.d[0] + e.d[1]) + (e.d[0] === e.d[1] ? ', doubles!' : '')); feed('Rolled ' + (e.d[0] + e.d[1]) + (e.d[0] === e.d[1] ? ' (doubles)' : ''), e.p); await W(isHuman(e.p) ? 650 : 850); break;
       case 'move': {
-        if (!e.direct && e.from >= 0 && prefs.watch === false && !isHuman(e.p)) { disp.pos[e.p] = e.to; placeAll(); placeTok(e.p, true); hl(e.to); renderSpot(e.p); Snd.step(); await W(450); break; }
-        if (e.direct || e.from < 0) { disp.pos[e.p] = e.to; placeAll(); placeTok(e.p, true); renderSpot(e.p); Snd.step(); await W(350); break; }
+        if (!e.direct && e.from >= 0 && prefs.watch === false && !isHuman(e.p)) { disp.pos[e.p] = e.to; placeAll(); placeTok(e.p, true); hl(e.to); renderSpot(e.p); Snd.step(); await W(450); if (STAGE && !STAGE.risk.hit) await stageMiss(); break; }
+        if (e.direct || e.from < 0) { stageOff(); disp.pos[e.p] = e.to; placeAll(); placeTok(e.p, true); renderSpot(e.p); Snd.step(); await W(350); break; }
         let k = e.from;
+        const show = STAGE && STAGE.p === e.p && !STAGE.walked ? STAGE : null;
+        if (show) show.walked = true;
+        const quick = !show && !isHuman(e.p); // quiet bot walks are brisk, so the tense ones stand out
+        let left = e.steps || 0;
         while (k !== e.to) {
           k = e.back ? (k - 1 + H.N) % H.N : (k + 1) % H.N;
-          disp.pos[e.p] = k; placeTok(e.p, true); Snd.step(); await W(220);
+          left--;
+          disp.pos[e.p] = k; placeTok(e.p, true);
+          if (show && left < 3) { // the last steps: slower, higher, closer
+            const huge = show.risk.pain > 1;
+            Snd.step(1.5 - left * 0.17); if (huge) { Snd.heart(0.5 - left * 0.08); camera(k, 1.2 - left * 0.04); }
+            await W((huge ? [620, 520, 380] : [380, 320, 270])[Math.max(0, left)]);
+          } else { Snd.step(); await W(quick ? 150 : 220); }
+          if (show) { const c = $('#c' + k); if (c && k !== e.to && c.classList.contains('deadly')) c.classList.add('past'); }
         }
         placeAll(); hl(e.to); renderSpot(e.p);
-        await W(450); break;
+        if (show && !show.risk.hit) { await stageMiss(); break; }
+        await W(show ? 150 : quick ? 320 : 450); break;
       }
       case 'cash': {
         disp.cash[e.p] += e.d;
@@ -622,11 +788,12 @@ async function play(ev) {
         renderPlayers(); await W(220); break;
       }
       case 'banner':
+        if (e.shake && lastRent && lastRent.shown) break; // the big-rent show already said it
         if (e.shake && lastRent && !isHuman(lastRent.p) && isHuman(lastRent.to)) banner('Huat Ah!', H.say(S.players[lastRent.to].name, 'collect') + ' ' + fmt(lastRent.amt) + ' rent', 'huat');
         else {
           banner(e.text, e.sub, e.kind); if (e.shake) shake(); if (e.kind === 'huat') botSay(S.turn, 'huat');
           if (e.payday && isHuman(S.turn)) tip('payday', e.jackpot ? 'Landing right on Payday pays double. Huat!' : 'You collect ' + fmt(H.PAYDAY) + ' every time you pass Payday. Land right on it for double!');
-          if (e.text === 'Kena ICT!' && isHuman(S.turn)) tip('tekong', 'Stuck in Tekong: roll doubles or pay ' + fmt(H.BAIL) + ' to get out.');
+          if (e.text === 'Kena ICT!' && isHuman(S.turn)) tip('tekong', 'Stuck in Tekong: roll doubles or pay ' + fmt(H.bailFor(S, S.turn)) + ' to get out.');
         }
         await W(1150); break;
       case 'set': {
@@ -640,7 +807,7 @@ async function play(ev) {
         if (isHuman(e.p)) tip('set', 'Owning the whole set doubles its rent. Tap Property to build storeys for even more.');
         await W(1500); break;
       }
-      case 'news': Snd.news(); feed('News: ' + e.head); tip('news', 'News hits every 3 rounds. The black bar shows what it changed.'); await showNews(e); renderTicker(); renderCells(); renderSpot(); break;
+      case 'news': Snd.news(); feed('News: ' + e.head); tip('news', 'News hits every 3 rounds. The news bar shows what it changed.'); await showNews(e); renderTicker(); renderCells(); renderSpot(); break;
       case 'pickStart': feed('Makan break at the Hawker Centre', e.p); msg(H.say(S.players[e.p].name, 'pick') + ' an ang bao from the hawker uncle'); if (isHuman(e.p)) tip('pick', 'Hawker Centre: pick 1 of 3 ang baos. Every one has money inside, some more than others.'); break;
       case 'angpick': {
         feed('Hawker ang bao: +' + fmt(e.amt) + (e.best ? ' (the biggest one!)' : ''), e.p);
@@ -671,7 +838,7 @@ async function play(ev) {
         break;
       }
       case 'shield': {
-        face(e.p, '😎');
+        stageOff(); face(e.p, '😎');
         feed('Rent Shield blocked ' + fmt(e.amt) + ' rent at ' + H.SQ[e.i].name, e.p);
         pulse(e.i); floatAt(e.i, 'Shielded!', '#2f7de1');
         banner('Rent Shield!', H.say(S.players[e.p].name, 'skip') + ' ' + fmt(e.amt) + ' rent', isHuman(e.p) ? 'good' : 'bad');
@@ -679,14 +846,17 @@ async function play(ev) {
         await Wread(1200, 2400); renderPlayers();
         break;
       }
-      case 'finalRound': {
-        feed('Final round! Landing rent is doubled.');
-        Snd.news(); banner('Final round!', 'Landing rent is doubled. Last chance to catch up!', 'huat'); shake();
-        await W(1800);
+      case 'finalRound': { // the last stretch: night falls and rent doubles
+        const n = e.rounds || 1, last = n > 1 ? 'Last ' + n + ' rounds' : 'Last round';
+        feed('Huat Hour! ' + last + ', landing rent is doubled.');
+        renderCells(); renderPlayers(); // night falls over the city
+        Snd.news(); banner('Huat Hour!', last + ': all landing rent is DOUBLED', 'huat'); shake();
+        { const b = $('#mid').getBoundingClientRect(); FX.fireworks(6, { x: b.left, y: b.top, w: b.width, h: b.height }); }
+        await W(2900);
         break;
       }
       case 'newsEnd': renderTicker(); renderCells(); break;
-      case 'rumour': Snd.news(); feed('Kopitiam rumour for next round: ' + e.head); renderTicker(); banner('Kopitiam rumour', 'Next round: ' + e.head, 'good'); tip('rumour', 'A rumour comes one round before the news, so you can plan. The black bar shows it.'); await W(2600); break;
+      case 'rumour': Snd.news(); feed('Kopitiam rumour for next round: ' + e.head); renderTicker(); banner('Kopitiam rumour', 'Next round: ' + e.head, 'good'); tip('rumour', 'A rumour comes one round before the news, so you can plan. The news bar shows it.'); await W(2600); break;
       case 'wild': feed(e.head + ' ' + e.text, e.p); await showNews({ head: e.head, text: e.text, good: e.kind !== 'cb', wild: true }); if (e.i != null) { renderCells(); pulse(e.i); } if (e.kind === 'enbloc' || e.kind === 'inherit') { Snd.huat(); FX.burst(innerWidth / 2, innerHeight / 2, 60, 'coin'); if (e.p != null && !isHuman(e.p)) botSay(e.p, 'huat', true); } renderPlayers(); break;
       case 'gamble': feed('Lobang: ' + e.title, e.p); if (!isHuman(e.p)) await botGambleShow(e); break;
       case 'gambleResult': {
@@ -700,7 +870,7 @@ async function play(ev) {
         await W(1900); break;
       }
       case 'card': Snd.card(); if (isHuman(e.p)) tip('card', 'Ang Bao cards are mostly good luck. Kopi Talk can go either way.'); feed((e.deck === 'ang' ? 'Ang Bao: ' : 'Kopi Talk: ') + e.text, e.p); await showCard(e); break;
-      case 'rent': lastRent = e; if (e.amt >= BIG_RENT) await bigRent(e); if (isHuman(e.p)) tip('rent', 'Someone owns this place, so you pay them rent. Buy your own places to collect rent too.'); else if (isHuman(e.to)) tip('collect', 'Ka-ching! Others pay you whenever they land on your places.'); if (!isHuman(e.to)) botSay(e.to, 'gotRent'); else botSay(e.p, 'paidRent'); feed('Paid ' + fmt(e.amt) + ' rent to ' + S.players[e.to].name + ' at ' + H.SQ[e.i].name, e.p); face(e.p, e.amt >= 1500 ? '😭' : '😬'); face(e.to, '🤑'); msg(H.say(S.players[e.p].name, 'pay') + ' ' + fmt(e.amt) + ' rent to ' + S.players[e.to].name); pulse(e.i); floatAt(e.i, 'Rent ' + fmt(e.amt), '#c8102e'); { const c = $('#c' + e.i); if (c && c.classList.contains('boss')) { const r = c.getBoundingClientRect(); FX.burst(r.left + r.width / 2, r.top + r.height / 2, 26, 'coin'); Snd.coins(); } } break;
+      case 'rent': lastRent = e; if (e.pain || (STAGE && STAGE.risk.hit)) await bigRent(e); if (isHuman(e.p)) tip('rent', 'Someone owns this place, so you pay them rent. Buy your own places to collect rent too.'); else if (isHuman(e.to)) tip('collect', 'Ka-ching! Others pay you whenever they land on your places.'); if (!isHuman(e.to)) botSay(e.to, 'gotRent'); else botSay(e.p, 'paidRent'); feed('Paid ' + fmt(e.amt) + ' rent to ' + S.players[e.to].name + ' at ' + H.SQ[e.i].name, e.p); face(e.p, e.amt >= 1500 ? '😭' : '😬'); face(e.to, '🤑'); msg(H.say(S.players[e.p].name, 'pay') + ' ' + fmt(e.amt) + ' rent to ' + S.players[e.to].name); pulse(e.i); floatAt(e.i, 'Rent ' + fmt(e.amt), '#c8102e'); { const c = $('#c' + e.i); if (c && c.classList.contains('boss')) { const r = c.getBoundingClientRect(); FX.burst(r.left + r.width / 2, r.top + r.height / 2, 26, 'coin'); Snd.coins(); } } break;
       case 'bought': {
         const q = H.SQ[e.i];
         feed('Bought ' + q.name + ' for ' + fmt(q.price), e.p); Snd.stamp(); renderCells(); pulse(e.i); stampAt(e.i, 'SOLD', S.players[e.p].color); msg(S.players[e.p].name + ' bought ' + q.name + '!'); botSay(e.p, 'buy'); face(e.p, '😎');
@@ -712,9 +882,23 @@ async function play(ev) {
         }
         await W(450); break;
       }
-      case 'build': feed('Built on ' + H.SQ[e.i].name, e.p); botSay(e.p, 'build'); Snd.build(); renderCells(); pulse(e.i); floatAt(e.i, H.SQ[e.i] && S.lvl[e.i] === 5 ? 'Tower!' : '+1 storey', '#1f7a45'); await W(200); break;
+      case 'build': {
+        const o = S.own[e.i];
+        if (e.down) { feed('Sold a storey on ' + H.SQ[e.i].name, o); Snd.pay(); renderCells(); pulse(e.i); await W(200); break; }
+        feed('Built on ' + H.SQ[e.i].name, o); botSay(o, 'build'); renderCells(); growAt(e.i);
+        if (e.lvl === 5) {
+          Snd.tower(); floatAt(e.i, 'Tower!', '#b7791f'); feed('Tower at ' + H.SQ[e.i].name + '! Rent ' + fmt(H.landingRent(S, e.i, 7)), o);
+          if (!CITY.towers[e.i]) { CITY.towers[e.i] = 1; banner('Tower up!', (S.players[o].name === 'You' ? 'Your ' : S.players[o].name + "'s ") + H.SQ[e.i].name + ' now charges ' + fmt(H.landingRent(S, e.i, 7)), isHuman(o) ? 'huat' : 'bad'); await W(1300); }
+        } else { Snd.build(); floatAt(e.i, '+1 storey', '#1f7a45'); }
+        await W(260); break;
+      }
       case 'mort': renderCells(); break;
-      case 'trade': feed('Deal with ' + S.players[e.o.to].name, e.o.from); renderCells(); msg('Deal done between ' + S.players[e.o.from].name + ' and ' + S.players[e.o.to].name + '.'); Snd.good(); await W(600); break;
+      case 'trade': {
+        const side = (sqs, cash) => sqs.map((i) => H.SQ[i].short).concat(cash ? [fmt(cash)] : []).join(' + ') || 'nothing';
+        const a = S.players[e.o.from].name, z = S.players[e.o.to].name;
+        const line = a + ' gave ' + side(e.o.give, e.o.cashGive) + ' to ' + (z === 'You' ? 'you' : z) + ' for ' + side(e.o.get, e.o.cashGet);
+        feed(line, e.o.from); renderCells(); [...e.o.give, ...e.o.get].forEach(pulse); msg(line + '.'); Snd.good(); await Wread(1100, 900); break;
+      }
       case 'bankrupt': feed('Went bankrupt', e.p); botSay(e.p, 'broke', true); face(e.p, '💀'); S.players.forEach((o, j) => { if (j !== e.p && !o.out) face(j, '🤣'); }); renderPlayers(); placeAll(); renderCells(); break;
       case 'log': msg(e.text); feed(e.text); await W(500); break;
       case 'auction': feed('Passed on ' + H.SQ[e.i].name + ', so it goes to auction', e.p); Snd.news(); hl(e.i); pulse(e.i); banner('Auction!', H.SQ[e.i].name + ' goes to the highest bidder', 'good'); tip('auction', 'Auction: everyone takes turns to raise the bid or drop out. Highest bid wins the place.'); await W(1100); break;
@@ -772,6 +956,7 @@ const CMD_X = {
 };
 async function act(fn, ...args) {
   if (busy) return;
+  CITY.hold = false;
   if (NET && !NET.host) { netSend({ t: 'cmd', c: cmdName(fn), a: args }); busy = true; renderActs(); return; }
   busy = true; renderActs();
   try {
@@ -779,7 +964,7 @@ async function act(fn, ...args) {
     if (NET && NET.host) netBcast({ t: 'ev', ev, S });
     await play(ev);
   } finally {
-    busy = false; sync(); renderAll(); placeAll(); save(); next();
+    stageOff(); busy = false; sync(); renderAll(); placeAll(); save(); next();
     if (NET && NET.host) setTimeout(netDrain, 0);
   }
 }
@@ -822,7 +1007,7 @@ let pendingOpt = null;
 function modalOpt(o) { pendingOpt = o; } // options for the very next openModal call
 function openModal(html, bind, opt) {
   opt = opt || pendingOpt; pendingOpt = null;
-  modalCancel = null;
+  modalCancel = null; hideBanner(); // a banner must never sit on top of buttons
   modal.classList.remove('peek');
   modal.innerHTML = html; modal.classList.add('show');
   const box = modal.firstElementChild;
@@ -917,6 +1102,7 @@ function setSummary(q, buying) {
     ${names.length ? 'Need ' + names.join(', ') : 'Full set! Base rent doubles.'}
     ${delta ? '<strong>+' + fmt(delta) + '/round' + (buying ? ' for your portfolio' : ' on this lot') + '</strong>' : ''}</div>`;
 }
+const myBail = () => { const k = S.players.findIndex((p, j) => isHuman(j)); return isHuman(S.turn) ? S.turn : Math.max(0, k); };
 function showSquare(i) {
   if (!S) return;
   const q = H.SQ[i];
@@ -929,7 +1115,7 @@ function showSquare(i) {
   }
   const info = {
     payday: `Pass or land here to collect ${fmt(H.PAYDAY)}. Bonus, AWS and CPF all in one.`,
-    tekong: 'Just visiting the island. If you kena ICT, you stay here until you roll doubles, pay ' + fmt(H.BAIL) + ', or use an exemption letter.',
+    tekong: 'Just visiting the island. If you kena ICT, you stay here until you roll doubles, pay ' + fmt(H.bailFor(S, myBail())) + ', or use an exemption letter.',
     hawker: 'Makan break. Pick 1 of 3 ang baos, each with free money inside.',
     gotekong: 'Kena ICT! Go straight to Tekong. No Payday.',
     tax: q.note,
@@ -956,7 +1142,7 @@ function showNews(e) {
   return new Promise((res) => {
     const icon = Art.svg(e.jacket ? Art.ICON.jacket() : Art.ICON.news());
     soft(false);
-    openModal(`<div class="cardbox news ${e.wild ? 'wild' : e.good ? 'up' : 'down'}"><div class="brk">${e.wild ? 'Once in a blue moon' : 'Breaking news'}</div>${icon}<h3>${esc(e.head)}</h3><p>${esc(e.text)}</p>${e.wild ? '' : `<p class="lasts">Lasts ${H.NEWS_ROUNDS} rounds</p>`}<button class="big" id="ok">${e.good ? 'Huat!' : 'Wah lau'}</button></div>`, (m) => {
+    openModal(`<div class="cardbox news ${e.wild ? 'wild' : e.good ? 'up' : 'down'}"><div class="brk">${e.wild ? 'Once in a blue moon' : 'Breaking news'}</div>${icon}<h3>${esc(e.head)}</h3><p>${esc(e.text)}</p>${!e.wild && H.NEWS[e.idx] && H.NEWS[e.idx].g ? `<p class="lasts">Lasts ${H.NEWS_ROUNDS} rounds</p>` : ''}<button class="big" id="ok">${e.good ? 'Huat!' : 'Wah lau'}</button></div>`, (m) => {
       let t = 0;
       const done = () => { clearTimeout(t); closeModal(); res(); };
       $('#ok', m).onclick = done;
@@ -979,6 +1165,7 @@ const TALK = {
   paidRent: ['This rent more expensive than my COE.', 'I report you to the Town Council!', 'Can pay by GST voucher or not?', 'Wah lau eh, daylight robbery!', 'Aiyo my retirement fund...', 'Can give student discount or not?', 'Siao ah, so expensive!', 'Never mind, money can earn back.'],
   broke: ['I go Johor stay already, cheaper.', 'Time to become a private hire driver.', 'Ok lah, I go back to the BTO queue.', 'Bankrupt also must keep smiling.', 'Next game confirm win one.'],
   build: ['Build until tall tall!', 'Renovation done, rent go up.', 'Like that then shiok.'],
+  heng: ['Heng ah! Almost die.', 'Phew. My heart cannot take it.', 'Siam! Cannot catch me.', 'Ah Gong bless me one.', 'Next time I take bus.'],
   huat: ['Huat ah!!!', 'Wah, today my lucky day.', 'Ong ah! Ong ah!'],
   ang: ['Free money, I take!', 'Hawker uncle so generous.', 'Can buy chicken rice for one year.', 'Small small also money.'],
   boss: ['Estate Boss reporting for duty.', 'Whole estate mine. Pay rent or sleep at void deck.', 'Call me Landlord-sama.', 'This one generational wealth already.', 'Kneel before your landlord.'],
@@ -1049,7 +1236,7 @@ function manage(after) {
   const debt = S.phase === 'debt' && S.debt ? `<p><b>You owe ${fmt(S.debt.amt)}.</b> Cash ${fmt(p.cash)}.</p>` : '';
   soft(true);
   openModal(`<div class="sheet"><h2>${esc(possessive(p.name))} property</h2>${debt}<p>Cash <b>${fmt(p.cash)}</b> · Worth <b>${fmt(H.netWorth(S,k))}</b>${S.steady ? ' · Leases <b>+' + fmt(H.income(S,k)) + '/round</b>' : ''}</p><p>Build evenly across a full set. Sell storeys for half price.</p><div class="list">${rows || '<p>No property yet. Go buy something lah!</p>'}</div><div class="row"><button class="big" id="x">${S.phase === 'debt' ? 'Back' : 'Done'}</button></div></div>`, (m) => {
-    const back = () => { if (after) after(); else if (S.phase === 'debt') debtSheet(); };
+    const back = () => { showBuilt(); if (after) after(); else if (S.phase === 'debt') debtSheet(); };
     modalCancel = back;
     $('#x', m).onclick = () => { closeModal(); back(); };
     m.querySelectorAll('[data-a]').forEach((el) => el.onclick = () => {
@@ -1060,7 +1247,7 @@ function manage(after) {
       const ev = a[0] === 'g' ? H.buildSet(S, a.slice(1)) : fn(S, i, k);
       if (NET) netBcast({ t: 'st', S });
       ev.forEach((e) => { if (e.t === 'cash') floatText(k, (e.d > 0 ? '+' : '-') + fmt(Math.abs(e.d)), e.d > 0 ? '#16a34a' : '#c8102e'); });
-      if (a[0] === 'b' || a[0] === 'g') { Snd.build(); ev.filter(e => e.t === 'build').forEach(e => pulse(e.i)); } else Snd.coin();
+      if (a[0] === 'b' || a[0] === 'g') { Snd.build(); CITY.hold = true; ev.filter(e => e.t === 'build').forEach(e => BUILT.set(e.i, e.lvl)); } else Snd.coin();
       sync(); renderCells(); renderPlayers(); save();
       manage(after);
       $('.sheet', m).scrollTop = scroll;
@@ -1082,13 +1269,29 @@ function debtSheet() {
     $('#gg', m).onclick = () => { closeModal(); act(H.giveUp); };
   });
 }
+// Sets a deal would complete, for either side: [{ who, g, max }], max = the set's best tower rent.
+function setsMade(o) {
+  const after = { ...S, own: S.own.slice() }, out = [];
+  o.give.forEach((i) => { after.own[i] = o.to; }); o.get.forEach((i) => { after.own[i] = o.from; });
+  for (const who of [o.from, o.to]) for (const g in H.GROUPS) {
+    if (H.groupOwned(S, g, who) || !H.groupOwned(after, g, who)) continue;
+    after.lvl = S.lvl.slice(); H.GROUP_SQ[g].forEach((i) => { after.lvl[i] = 5; });
+    out.push({ who, g, max: Math.max(...H.GROUP_SQ[g].map((i) => H.SQ[i].rents[6])) });
+  }
+  return out;
+}
+function dealNotes(o, me) {
+  return setsMade(o).map((x) => x.who === me
+    ? `<p class="dealNote good"><b>You complete ${esc(H.GROUPS[x.g].name)}.</b> You can build there, up to ${fmt(x.max)} rent.</p>`
+    : `<p class="dealNote bad"><b>Careful: ${esc(S.players[x.who].name)} ${S.players[x.who].name === 'You' ? 'complete' : 'completes'} ${esc(H.GROUPS[x.g].name)}.</b> Rent there doubles now, and can reach ${fmt(x.max)} with towers.</p>`).join('');
+}
 function proposalSheet() {
   const o = S.proposal, from = S.players[o.from], me = S.players[o.to];
   const names = (a) => a.map((i) => esc(H.SQ[i].name)).join(', ');
   const getsLine = o.give.length ? `<p>You get <b>${names(o.give)}</b>${o.cashGive ? ' and <b>' + fmt(o.cashGive) + '</b>' : ''}.</p>` : `<p>You get <b>${fmt(o.cashGive)}</b> cash.</p>`;
   const lines = ['Bro, I need this one to complete my set. Help lah!', 'Eh, you sell me this, I treat you kopi.', 'Swee deal for you. Confirm plus chop.', 'Sell to me lah, you keep it also no use.'];
   soft(true); modalOpt({ need: 'Tap See the offer' });
-  openModal(`<div class="sheet" style="max-width:440px"><div class="row" style="margin:0"><div style="width:44px;height:44px">${Art.token(from.token)}</div><h2 style="margin:0">${esc(from.name)} wants a deal</h2></div><div class="reply">"${lines[(S.turns + o.get[0]) % lines.length]}"</div>${humans() > 1 ? '<p>' + esc(me.name) + ', this offer is for you.</p>' : ''}<p>They want <b>${names(o.get)}</b>.</p>${getsLine}<div class="row"><button class="big" id="y">Deal</button><button class="alt" id="n">No thanks</button></div></div>`, (m) => {
+  openModal(`<div class="sheet" style="max-width:440px"><div class="row" style="margin:0"><div style="width:44px;height:44px">${Art.token(from.token)}</div><h2 style="margin:0">${esc(from.name)} wants a deal</h2></div><div class="reply">"${lines[(S.turns + o.get[0]) % lines.length]}"</div>${humans() > 1 ? '<p>' + esc(me.name) + ', this offer is for you.</p>' : ''}<p>They want <b>${names(o.get)}</b> <small>(list price ${fmt(o.get.reduce((v, i) => v + H.SQ[i].price, 0))})</small>.</p>${getsLine}${dealNotes(o, o.to)}<div class="row"><button class="big" id="y">Deal</button><button class="alt" id="n">No thanks</button></div></div>`, (m) => {
     $('#y', m).onclick = () => { closeModal(); act(H.answerProposal, true); };
     $('#n', m).onclick = () => { closeModal(); act(H.answerProposal, false); };
   });
@@ -1176,7 +1379,7 @@ function trade() {
         } else if (NET) {
           closeModal(); act(H.propose, o); banner('Offer sent', 'Waiting for ' + P.name + ' to answer.', 'good');
         } else {
-          openModal(`<div class="sheet" style="max-width:420px"><h2>Pass the phone to ${esc(P.name)}</h2><p>${esc(me.name)} offers ${o.give.map((i) => esc(H.SQ[i].name)).concat(o.cashGive ? [fmt(o.cashGive)] : []).join(', ') || 'nothing'} for ${o.get.map((i) => esc(H.SQ[i].name)).concat(o.cashGet ? [fmt(o.cashGet)] : []).join(', ') || 'nothing'}.</p><div class="row"><button class="big" id="y">Accept</button><button class="alt" id="n">Reject</button></div></div>`, (m2) => {
+          openModal(`<div class="sheet" style="max-width:420px"><h2>Pass the phone to ${esc(P.name)}</h2><p>${esc(me.name)} offers ${o.give.map((i) => esc(H.SQ[i].name)).concat(o.cashGive ? [fmt(o.cashGive)] : []).join(', ') || 'nothing'} for ${o.get.map((i) => esc(H.SQ[i].name)).concat(o.cashGet ? [fmt(o.cashGet)] : []).join(', ') || 'nothing'}.</p>${dealNotes(o, o.to)}<div class="row"><button class="big" id="y">Accept</button><button class="alt" id="n">Reject</button></div></div>`, (m2) => {
             $('#y', m2).onclick = () => { closeModal(); act(H.applyTrade, o); };
             $('#n', m2).onclick = () => { st.reply = 'No deal.'; draw(); };
           });
@@ -1188,7 +1391,7 @@ function trade() {
 }
 
 function fullRulesHTML() {
-  return `<ul class="rules"><li>Everyone starts with ${fmt(H.START_CASH)}. With the BTO Ballot on, everyone also gets 2 HDB homes in different estates, paid from that money. Roll two dice and move around the island.</li><li>Land on unowned property to buy it. Others pay you rent when they land on yours. If you pass, it goes to auction: everyone takes turns to raise the bid or drop out, and the top bid wins.</li><li>Every character has a small power, like collecting 10% more rent or buying 10% cheaper. You see it when you pick a character.</li><li>Chaos Mode: news every 2 rounds, wild events three times as often, and everyone starts with a sabotage card and gets one at every Payday.</li><li>Daily challenge: the same starting board for everyone today. Beat your best score.</li><li>Unowned squares show their price. Owned ones show a tag in the owner's colour with the rent you pay there.</li><li>Every 3 rounds a breaking news headline hits, with a kopitiam rumour one round before. It can pay or charge everyone, or double or halve rents for some areas for 3 rounds.</li><li>Kopi Talk sometimes brings a lobang: put money in for a chance at a big payout, or play safe. Your choice.</li><li>Once in a blue moon, something wild happens: an en bloc jackpot, Ah Gong's inheritance, a circuit breaker or a property bubble.</li><li>Own a whole colour set to double the rent and build storeys (up to 4, then a Tower). Build evenly.</li><li>Pass Payday to collect ${fmt(H.PAYDAY)} and a power-up, if you're not holding one: Grab Shortcut (+3 steps), Rent Shield (skip your next rent) or Taxman Visit (the richest other player pays you up to $1M). The further behind you are, the better your odds of the Taxman.</li><li>Hawker Centre: pick 1 of 3 ang baos.</li><li>Once every lap you can tap Pick 1 of 2 rolls: you roll twice and choose where to land.</li><li>Sabotage cards come from Payday, Kopi Talk and Ang Bao. Hold up to 2. Complain to MP stops a player's rent for a round, MRT Breakdown cancels their next roll, Report to IRAS taxes the richest player, Call Your Father pays you $1M, and Mother's Slipper blocks the next sabotage played on you.</li><li>MRT lines pay more the more lines you own. Senoko and Marina Barrage charge by the dice roll.</li><li>Kena ICT sends you to Tekong. Roll doubles, pay ${fmt(H.BAIL)} or use an exemption letter to book out. Three doubles in a row also sends you there.</li><li>Short of cash? Sell storeys or mortgage property. Can't pay at all? Bankrupt, GG.</li><li>Trade anytime on your turn. If a bot names a price, you can pay it, offer less, or walk away. Bots may offer you deals too.</li><li>With a round limit, the last round is the Final round: landing rent is doubled. The richest player (cash plus property) wins when time is up.</li><li>The GitHub version counts how many games are played, with no names and no cookies.</li></ul>`;
+  return `<ul class="rules"><li>Everyone starts with ${fmt(H.START_CASH)}. With the BTO Ballot on, everyone also gets 2 HDB homes in different estates, paid from that money. Roll two dice and move around the island.</li><li>Land on unowned property to buy it. Others pay you rent when they land on yours. If you pass, it goes to auction: everyone takes turns to raise the bid or drop out, and the top bid wins.</li><li>Every character has a small power, like collecting 10% more rent or buying 5% cheaper. You see it when you pick a character.</li><li>Chaos Mode: news every 2 rounds, wild events three times as often, and everyone starts with a sabotage card and gets one at every Payday.</li><li>Daily challenge: the same starting board for everyone today. Beat your best score.</li><li>Unowned squares show their price. Owned ones show a tag in the owner's colour with the rent you pay there.</li><li>Every 3 rounds a breaking news headline hits, with a kopitiam rumour one round before. It can pay or charge everyone, or double or halve rents for some areas for 3 rounds.</li><li>Kopi Talk sometimes brings a lobang: put money in for a chance at a big payout, or play safe. Your choice.</li><li>Once in a blue moon, something wild happens: an en bloc jackpot, Ah Gong's inheritance, a circuit breaker or a property bubble.</li><li>Danger rolls: when a big rent is within reach of your next roll, the board dims and the deadly squares turn red, with the odds of landing on one.</li><li>Own a whole colour set to double the rent and build storeys (up to 4, then a Tower). Build evenly.</li><li>Pass Payday to collect ${fmt(H.PAYDAY)} and a power-up, if you're not holding one: Grab Shortcut (+3 steps), Rent Shield (skip your next rent) or Taxman Visit (the richest other player pays you up to $1M). The further behind you are, the better your odds of the Taxman.</li><li>Hawker Centre: pick 1 of 3 ang baos.</li><li>Once every lap you can tap Pick 1 of 2 rolls: you roll twice and choose where to land.</li><li>Sabotage cards come from Payday, Kopi Talk and Ang Bao. Hold up to 2. Complain to MP stops a player's rent for a round, MRT Breakdown cancels their next roll, Report to IRAS taxes the richest player, Call Your Father pays you $1M, and Mother's Slipper blocks the next sabotage played on you.</li><li>MRT lines pay more the more lines you own. Senoko and Marina Barrage charge by the dice roll.</li><li>Kena ICT sends you to Tekong. Roll doubles, pay ${fmt(H.BAIL)} or use an exemption letter to book out. Three doubles in a row also sends you there.</li><li>Short of cash? Sell storeys or mortgage property. Can't pay at all? Bankrupt, GG.</li><li>Trade anytime on your turn. If a bot names a price, you can pay it, offer less, or walk away. Bots may offer you deals too.</li><li>With a round limit, the last 3 rounds are Huat Hour: night falls and landing rent is doubled. The richest player (cash plus property) wins when time is up.</li><li>The GitHub version counts how many games are played, with no names and no cookies.</li></ul>`;
 }
 const HOWTO = [
   { ic: 'die', h: 'Roll and move', t: 'Tap Roll. Your piece walks around Singapore.' },
@@ -1302,14 +1505,104 @@ function countUp(el, v, delay, dur) {
     requestAnimationFrame(f);
   }, delay);
 }
-function shareResult(rank, roasts, btn) {
+// ---------------- Moment of the Game and the share picture ----------------
+// Turns the best story the engine remembered into words. null when nothing dramatic happened.
+function theMoment() {
+  const m = H.bestMoments(S)[0]; if (!m) return null;
+  const nm = (k) => S.players[k].name, you = (k) => (nm(k) === 'You' ? 'you' : nm(k)), poss = (k) => (nm(k) === 'You' ? 'your' : possessive(nm(k)));
+  const at = m.i != null ? H.SQ[m.i].name : '', who = [m.p, m.to].filter((k) => k != null && k >= 0);
+  const x = {
+    hit: () => ['WALAO!', fmt(m.amt), nm(m.p) + ' landed on ' + poss(m.to) + ' ' + at + (m.lvl === 5 ? ' tower' : '') + '. Ouch.'],
+    dodge: () => ['HENG AH!', fmt(m.amt), nm(m.p) + ' missed ' + poss(m.to) + ' ' + at + ' by ' + m.by + (m.by === 1 ? ' step' : ' steps') + '. Money saved.'],
+    broke: () => ['GG!', 'Bankrupt', nm(m.p) + ' went broke at ' + poss(m.to) + ' ' + at + '.'],
+    deal: () => ['WORST DEAL EVER', fmt(m.paid), nm(m.p) + ' traded ' + at + ' to ' + you(m.to) + (m.cash ? ' for ' + fmt(m.cash) : '') + ', then paid all this rent there.'],
+    comeback: () => ['COMEBACK!', fmt(m.gap) + ' behind', nm(m.p) + ' came from dead last in round ' + m.round + ' to win it all.'],
+    lobang: () => ['LOBANG HUAT!', fmt(m.amt), nm(m.p) + ' put in ' + fmt(m.cost) + ' and walked away with this.'],
+    enbloc: () => ['EN BLOC!', fmt(m.amt), 'A developer bought ' + poss(m.p) + ' ' + at + ' home.'],
+  }[m.kind];
+  if (!x) return null;
+  const [tag, big, text] = x();
+  return { tag, big, text, who, round: Math.min(m.round || S.round, S.maxRounds || Infinity), kind: m.kind };
+}
+const GAME_URL = () => (/github\.io$/.test(location.hostname) ? location.origin + location.pathname : 'https://zackontherun.github.io/HuatAh/');
+function shareText(rank, roasts, mom) {
   const lines = rank.map((r, n) => (n + 1) + '. ' + r.p.name + ' ' + (r.p.out ? 'bankrupt' : fmt(r.v)) + ' - ' + roasts[r.k][0]);
-  const url = location.protocol.startsWith('http') && /github\.io$/.test(location.hostname) ? location.origin + location.pathname : 'https://zackontherun.github.io/HuatAh/';
-  const text = 'Huat Ah! results\n' + lines.join('\n') + '\nPlay: ' + url;
+  return 'Huat Ah! results\n' + lines.join('\n') + (mom ? '\n' + mom.tag + ' ' + mom.big + ': ' + mom.text : '') + '\nPlay: ' + GAME_URL();
+}
+// Draws the result as a 1080 x 1350 picture: the winner, the moment, the ranking and the city everyone built.
+async function sharePicture(rank, roasts, mom) {
+  const PW = 1080, PH = 1350, cv = document.createElement('canvas'), c = cv.getContext && cv.getContext('2d');
+  if (!c || !cv.toBlob) return null;
+  cv.width = PW; cv.height = PH;
+  try { await Promise.all(['800 90px "Baloo 2"', '800 34px Nunito', '900 34px Nunito'].map((f) => document.fonts.load(f))); } catch (e) { /* system fonts will do */ }
+  const pic = (svg, w, h) => new Promise((ok) => {
+    const im = new Image(), fix = svg.replace(/^<svg /, '<svg xmlns="http://www.w3.org/2000/svg" ' + (/ width="/.test(svg.slice(0, 160)) ? '' : `width="${w}" height="${h}" `));
+    im.onload = () => ok(im); im.onerror = () => ok(null); im.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(fix);
+  });
+  const draw = (im, x, y, w, h) => { if (im) c.drawImage(im, x, y, w, h); };
+  const font = (px, fam = "'Baloo 2'", w = 800) => { c.font = `${w} ${px}px ${fam}, system-ui, sans-serif`; };
+  const text = (t, x, y, { fill = '#fff', stroke, sw = 0, align = 'left', max } = {}) => { c.textAlign = align; c.lineJoin = 'round'; if (stroke) { c.strokeStyle = stroke; c.lineWidth = sw; c.strokeText(t, x, y, max); } c.fillStyle = fill; c.fillText(t, x, y, max); };
+  const box = (x, y, w, h, r) => { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
+  const wrap = (t, w) => { const out = []; let line = ''; t.split(' ').forEach((x) => { const n = line ? line + ' ' + x : x; if (c.measureText(n).width > w && line) { out.push(line); line = x; } else line = n; }); out.push(line); return out; };
+  const toks = await Promise.all(S.players.map((p) => pic(Art.token(p.token), 200, 200)));
+  const cityIm = await pic(Art.city(PW, 330, cityItems(S), 'night'), PW, 330);
+  const g = c.createLinearGradient(0, 0, 0, PH);
+  g.addColorStop(0, '#171c48'); g.addColorStop(0.5, '#2c2560'); g.addColorStop(0.78, '#5a2f74'); g.addColorStop(0.97, '#e0744f');
+  c.fillStyle = g; c.fillRect(0, 0, PW, PH);
+  c.fillStyle = '#ffffff'; for (let k = 0; k < 60; k++) { c.globalAlpha = 0.15 + (k % 5) * 0.1; c.fillRect((k * 379) % PW, (k * 211) % 720, 3, 3); } c.globalAlpha = 1;
+  draw(cityIm, 0, PH - 386, PW, 330); c.fillStyle = Art.SKIES.night.water; c.fillRect(0, PH - 57, PW, 57);
+  font(118); text('Huat Ah!', PW / 2, 130, { fill: '#ffcc33', stroke: '#7a0010', sw: 16, align: 'center' });
+  const w = rank[0];
+  c.save(); c.beginPath(); c.arc(150, 250, 74, 0, 7); c.fillStyle = '#ffcc33'; c.fill(); c.restore();
+  draw(toks[w.k], 82, 182, 136, 136);
+  font(68); text(H.say(w.p.name, 'win') + '!', 250, 246, { max: 760 });
+  font(38, 'Nunito'); text('Worth ' + fmt(Math.max(0, w.v)) + ' · ' + roasts[w.k][0], 250, 300, { fill: '#ffe7a8', max: 760 });
+  let y = 350;
+  if (mom) {
+    box(54, y, PW - 108, 268, 34); c.fillStyle = '#fffaf0'; c.fill();
+    font(28, 'Nunito', 900); text('MOMENT OF THE GAME', 92, y + 48, { fill: '#9a7a45' });
+    font(28, 'Nunito', 900); text('ROUND ' + mom.round, PW - 92, y + 48, { fill: '#9a7a45', align: 'right' });
+    font(62); text(mom.tag, 92, y + 118, { fill: '#c8102e', max: 520 });
+    font(76); text(mom.big, PW - 92, y + 120, { fill: '#2a1a12', align: 'right', max: 420 });
+    font(36, 'Nunito'); wrap(mom.text, PW - 184).slice(0, 2).forEach((l, n) => text(l, 92, y + 178 + n * 46, { fill: '#5a4636' }));
+    y += 296;
+  }
+  rank.forEach((x, n) => {
+    const rh = 74;
+    box(54, y, PW - 108, rh, 22); c.fillStyle = n ? '#ffffff24' : '#ffcc33'; c.fill();
+    const ink = n ? '#ffffff' : '#4a2300';
+    font(40); text(n + 1 + '', 84, y + 51, { fill: ink }); draw(toks[x.k], 122, y + 9, 56, 56);
+    font(38); text(x.p.name, 196, y + 50, { fill: ink, max: 250 });
+    font(27, 'Nunito'); text(roasts[x.k][0], 460, y + 47, { fill: n ? '#ffe7a8' : '#7a4300', max: 330 });
+    font(40); text(x.p.out ? 'Bankrupt' : fmt(x.v), PW - 86, y + 51, { fill: ink, align: 'right' });
+    y += rh + 10;
+  });
+  font(32, 'Nunito', 900); text('Play free: ' + GAME_URL().replace(/^https?:\/\//, '').replace(/\/$/, ''), PW / 2, PH - 22, { fill: '#ffe7a8', align: 'center' });
+  return new Promise((ok) => cv.toBlob((bl) => ok(bl), 'image/png'));
+}
+// The picture on screen, with Share where the phone can share pictures, and Save everywhere.
+async function showPicture(ready, txt, btn) {
+  const label = btn.textContent; btn.disabled = true; btn.textContent = 'Drawing...';
+  let blob = null; try { blob = await ready(); } catch (e) { blob = null; }
+  btn.disabled = false; btn.textContent = label;
+  const copy = (b) => { const ok = () => { const t = b.textContent; b.textContent = 'Copied!'; setTimeout(() => { b.textContent = t; }, 1600); }; if (navigator.clipboard) navigator.clipboard.writeText(txt).then(ok, () => {}); else ok(); };
   track('share', 'Shared result');
-  if (navigator.share) { navigator.share({ text }).catch(() => {}); return; }
-  const ok = () => { btn.textContent = 'Copied!'; setTimeout(() => { btn.textContent = 'Share result'; }, 1600); };
-  if (navigator.clipboard) navigator.clipboard.writeText(text).then(ok, () => {}); else ok();
+  if (!blob) { if (navigator.share) navigator.share({ text: txt }).catch(() => {}); else copy(btn); return; }
+  const url = URL.createObjectURL(blob);
+  let file = null; try { file = new File([blob], 'huat-ah.png', { type: 'image/png' }); } catch (e) { file = null; }
+  const canPic = !!(file && navigator.canShare && navigator.canShare({ files: [file] }));
+  const w = document.createElement('div'); w.className = 'picWrap';
+  w.innerHTML = `<div class="picBox"><img alt="Your Huat Ah! result picture"><div class="row">${canPic ? '<button class="big" data-p="share">Share picture</button>' : ''}<a class="big" data-p="save" download="huat-ah.png">Save picture</a><button class="alt" data-p="copy">Copy as text</button><button class="alt" data-p="x">Back</button></div></div>`;
+  w.querySelector('img').src = url; w.querySelector('[data-p="save"]').href = url;
+  const done = () => { w.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000); };
+  w.onclick = (e) => {
+    e.stopPropagation();
+    const p = e.target.dataset && e.target.dataset.p;
+    if (e.target === w || p === 'x') done();
+    else if (p === 'share') navigator.share({ files: [file], text: 'Huat Ah! Play: ' + GAME_URL() }).catch(() => {});
+    else if (p === 'copy') copy(e.target);
+  };
+  modal.appendChild(w);
 }
 function recordWin() {
   if (!S || S.winCounted || S.winner < 0) return;
@@ -1332,37 +1625,46 @@ function gameOver() {
   $('#tip').classList.remove('show');
   const rank = S.players.map((p, k) => ({ p, k, v: p.out ? -1 : H.netWorth(S, k) })).sort((a, b) => b.v - a.v);
   const w = S.players[S.winner];
-  const steps = rank.length, gap = 0.9, roll = gap * (steps - 1) + 1.4;
-  const roasts = roastAll(rank);
+  const mom = theMoment(), lead = mom ? 3 : 0; // the Moment of the Game plays first, then the ranking
+  const steps = rank.length, gap = 0.9, roll = lead + gap * (steps - 1) + 1.4;
+  const roasts = roastAll(rank), unlocked = !!S.simple;
+  const revealAt = (n) => (n === 0 ? roll : lead + gap * (steps - 1 - n)).toFixed(2);
+  if (!prefs.done) { prefs.done = 1; store.set(PREFS, prefs); }
   soft(false); modalOpt({ peek: true });
-  openModal(`<div class="sheet over" style="max-width:440px;text-align:center"><div class="kingtok" style="width:70px;height:70px;margin:0 auto">${Art.token(w.token)}</div><h2 class="ovh"><span class="wait">And the richest one is...</span><span class="won">${esc(H.say(w.name, 'win'))}!</span></h2><div class="list">${rank.map((r, n) => `<div class="li rv" style="border-left-color:${r.p.color};animation-delay:${(n === 0 ? roll : gap * (steps - 1 - n)).toFixed(2)}s"><div class="t" style="text-align:left"><b>${n + 1}. ${esc(r.p.name)}</b><small class="roast"><b>${esc(roasts[r.k][0])}.</b> ${esc(roasts[r.k][1])}</small><small>${r.p.out ? 'Bankrupt, GG' : 'Worth <b class="cnt" data-v="' + r.v + '" data-d="' + (n === 0 ? roll : gap * (steps - 1 - n)).toFixed(2) + '">$0</b>'}</small>${r.p.out ? '' : `<small class="breakdown">${fmt(r.p.cash)} cash + ${fmt(r.v - r.p.cash)} property${S.steady ? ' · Lease earnings ' + fmt(r.p.leases || 0) : ''}</small>`}</div></div>`).join('')}</div>${dailyResult()}<div class="tallywrap rv" style="animation-delay:${(roll + 1.8).toFixed(2)}s">${tallyHTML(S.players.map((p) => p.name), w.name)}</div>${NET && !NET.host ? '<p class="wait">The host can start a rematch.</p><div class="row" style="justify-content:center"><button class="alt" id="set">Leave room</button></div>' : `<div class="row" style="justify-content:center"><button class="big" id="again">Rematch</button><button class="alt" id="share">Share result</button><button class="alt" id="set">${NET ? 'Close room' : 'Main menu'}</button></div>`}</div>`, (m) => {
+  openModal(`<div class="sheet over" style="max-width:440px;text-align:center">${mom ? `<div class="mom m-${mom.kind}"><div class="momH"><span>Moment of the Game</span><span>Round ${mom.round}</span></div><div class="momB"><div class="momW">${mom.who.map((k) => `<i style="--pc:${S.players[k].color}">${Art.token(S.players[k].token)}</i>`).join('')}</div><div><b>${esc(mom.tag)}</b><strong>${esc(mom.big)}</strong></div></div><p>${esc(mom.text)}</p></div>` : ''}<div class="kingtok" style="width:70px;height:70px;margin:0 auto">${Art.token(w.token)}</div><h2 class="ovh"><span class="wait">And the richest one is...</span><span class="won">${esc(H.say(w.name, 'win'))}!</span></h2><div class="list">${rank.map((r, n) => `<div class="li rv" style="border-left-color:${r.p.color};animation-delay:${revealAt(n)}s"><div class="t" style="text-align:left"><b>${n + 1}. ${esc(r.p.name)}</b><small class="roast"><b>${esc(roasts[r.k][0])}.</b> ${esc(roasts[r.k][1])}</small><small>${r.p.out ? 'Bankrupt, GG' : 'Worth <b class="cnt" data-v="' + r.v + '" data-d="' + revealAt(n) + '">$0</b>'}</small>${r.p.out ? '' : `<small class="breakdown">${fmt(r.p.cash)} cash + ${fmt(r.v - r.p.cash)} property${S.steady ? ' · Lease earnings ' + fmt(r.p.leases || 0) : ''}</small>`}</div></div>`).join('')}</div>${dailyResult()}${unlocked ? `<div class="unlock rv" style="animation-delay:${(roll + 1.2).toFixed(2)}s"><b>Unlocked for your next game</b><small>Sabotage cards, the COE bidding war and kopitiam rumours. Now you can play dirty.</small></div>` : ''}<div class="tallywrap rv" style="animation-delay:${(roll + 1.8).toFixed(2)}s">${tallyHTML(S.players.map((p) => p.name), w.name)}</div>${NET && !NET.host ? '<p class="wait">The host can start a rematch.</p><div class="row foot"><button class="big" id="share">Share picture</button><button class="alt" id="set">Leave room</button></div>' : `<div class="row foot"><button class="big" id="again">Rematch</button><button class="alt" id="share">Share picture</button><button class="alt" id="set">${NET ? 'Close room' : 'Main menu'}</button></div>`}</div>`, (m) => {
     m.querySelectorAll('.cnt').forEach((c) => countUp(c, +c.dataset.v, +c.dataset.d * 1000, 900));
     const sh = $('#share', m);
-    if (sh) sh.onclick = () => shareResult(rank, roasts, sh);
+    let made = null; const ready = () => (made = made || sharePicture(rank, roasts, mom));
+    if (sh) sh.onclick = () => { Snd.click(); showPicture(ready, shareText(rank, roasts, mom), sh); };
     const ag = $('#again', m);
-    if (ag) ag.onclick = () => { closeModal(); track('rematch', 'Rematch'); if (NET && NET.host) { NET.guests.forEach((g) => { g.seat = null; }); hostStart(); } else if (lastCfg && lastCfg.daily) startDaily(lastCfg.players.map((p) => ({ name: p.name, kind: p.kind, token: p.token }))); else startGame(lastCfg); };
+    if (ag) ag.onclick = () => { closeModal(); track('rematch', 'Rematch'); if (NET && NET.host) { NET.guests.forEach((g) => { g.seat = null; }); hostStart(); } else if (lastCfg && lastCfg.daily) startDaily(lastCfg.players.map((p) => ({ name: p.name, kind: p.kind, token: p.token }))); else startGame(Object.assign({}, lastCfg, { simple: false })); };
     $('#set', m).onclick = () => { closeModal(); if (NET) netLeave(); S = null; setup(); };
-    Snd.drumroll(roll);
-    for (let n = steps - 1; n > 0; n--) setTimeout(() => Snd.reveal(), gap * (steps - 1 - n) * 1000);
+    if (mom) { if (mom.kind === 'hit' || mom.kind === 'deal' || mom.kind === 'broke') Snd.slam(); else Snd.heng(); }
+    setTimeout(() => { if ($('.sheet.over', m)) Snd.drumroll(roll - lead); }, lead * 1000);
+    for (let n = steps - 1; n > 0; n--) setTimeout(() => Snd.reveal(), (lead + gap * (steps - 1 - n)) * 1000);
     setTimeout(() => {
       const box = $('.sheet.over', m); if (!box || !S || S.phase !== 'over') return;
       box.classList.add('done');
       Snd.huat();
       FX.burst(innerWidth * 0.3, innerHeight * 0.4, 50, 'confetti'); FX.burst(innerWidth * 0.7, innerHeight * 0.4, 50, 'confetti');
+      if (isHuman(S.winner)) FX.fireworks(7);
       if (!isHuman(S.winner)) botSay(S.winner, 'boss', true);
     }, roll * 1000 + 80);
   });
 }
 
 // ---------------- Setup ----------------
-const COLORS = ['#e23b3b', '#2f7de1', '#1f9d55', '#9b4dca'];
+// Player colours stay clear of the eight district colours, and of each other for colour-blind players.
+const COLORS = ['#1746c7', '#b85cf5', '#23262f', '#066b70'];
 const DEF = [
   { name: 'You', kind: 'human', token: 0 },
   { name: 'Ah Beng', kind: 'bot', token: 3 },
   { name: 'Auntie Mei', kind: 'bot', token: 1 },
-  { name: 'Uncle Lim', kind: 'off', token: 2 },
+  { name: 'Uncle Lim', kind: 'bot', token: 5 },
 ];
 let lastCfg = null;
+const firstGame = () => !prefs.done && !store.get(WINS);
+const SAB_TOKENS = H.POWERS.map((p, i) => (p.key === 'otter' || p.key === 'robo' ? i : -1)).filter((i) => i >= 0); // powers that need sabotage cards
 function charSheet(seats, k, done) {
   const who = (seats[k].name || '').trim() || 'Player ' + (k + 1);
   const taken = (i) => seats.findIndex((x, j) => j !== k && x.kind !== 'off' && x.token === i);
@@ -1390,17 +1692,19 @@ function setup() {
     const me = seats.find((x) => x.kind === 'human') || seats[0];
     const pool = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].filter((t) => t !== me.token);
     const used = seats.filter((x) => x.kind === 'bot' && x.token !== me.token).map((x) => x.token);
-    const toks = used.concat(pool.filter((t) => !used.includes(t))).slice(0, 2);
+    // First game: no COE, sabotage or rumours, so there is less to read. They unlock after one finished game.
+    const simple = firstGame() && !SAB_TOKENS.includes(me.token);
+    const toks = used.concat(pool.filter((t) => !used.includes(t))).filter((t) => !simple || !SAB_TOKENS.includes(t)).slice(0, 3);
     prefs.seats = seats; store.set(PREFS, prefs);
     startGame({
-      players: [{ name: (me.name || '').trim() || 'You', kind: 'human', token: me.token, color: COLORS[0] }, { name: 'Ah Beng', kind: 'bot', token: toks[0], color: COLORS[1] }, { name: 'Auntie Mei', kind: 'bot', token: toks[1], color: COLORS[2] }],
-      maxRounds: 15, botStyle: 'kiasu', ballot: true, auctions: true, powers: true, chaos: false, now: true,
+      players: [{ name: (me.name || '').trim() || 'You', kind: 'human', token: me.token, color: COLORS[0] }, { name: 'Ah Beng', kind: 'bot', token: toks[0], color: COLORS[1] }, { name: 'Auntie Mei', kind: 'bot', token: toks[1], color: COLORS[2] }, { name: 'Uncle Lim', kind: 'bot', token: toks[2], color: COLORS[3] }],
+      maxRounds: 15, botStyle: 'kiasu', ballot: true, auctions: true, powers: true, chaos: false, now: true, simple,
     });
   }
   function drawHome() {
     el.innerHTML = `<div class="wrap home"><div><h1>Huat Ah!</h1><div class="sub">The Singapore property game. BTO to GCB, one dice roll at a time.</div><div class="hero"></div>${saved ? '<button class="big" id="resume" style="width:100%;margin-top:8px">Continue last game</button>' : ''}${tallyHTML() ? `<div class="setally">${tallyHTML()}</div>` : ''}</div>
     <div class="homeb">
-      <button class="hb now" id="now"><span class="hi">\u{1F3B2}</span><span><b>Play now</b><small>You vs 2 bots, 15 rounds. Jump straight in.</small></span></button>
+      <button class="hb now" id="now"><span class="hi">\u{1F3B2}</span><span><b>Play now</b><small>You vs 3 bots, 15 rounds. Jump straight in.</small></span></button>
       <button class="hb friends" id="friends"><span class="hi">\u{1F465}</span><span><b>Play with friends</b><small>Online with a room code, or pass one phone around.</small></span></button>
       <button class="hb daily" id="daily"><span class="hi">\u{1F3C6}</span><span><b>Daily challenge</b><small>${dailyLine()}</small></span></button>
       <button class="hb custom" id="custom"><span class="hi">\u2699\uFE0F</span><span><b>Custom game</b><small>Pick players, characters, length and house rules.</small></span></button>
@@ -1433,7 +1737,13 @@ function setup() {
       $('#fX', m).onclick = () => closeModal();
     });
   }
-  function heroSVG() { return `<svg viewBox="0 0 400 160" aria-hidden="true" style="background:linear-gradient(#ffe9b0,#ffd27a)">${Art.skyline().replace(/^<svg[^>]*>/, '<g transform="scale(.34) translate(0 270)">').replace('</svg>', '</g>')}${seats.filter((x) => x.kind !== 'off').map((x, k) => `<g transform="translate(${40 + k * 84} ${18 + (k % 2) * 16}) scale(1.6)">${Art.TOKENS[x.token].g}</g>`).join('')}</svg>`; }
+  // Home screen picture: tonight's city, with the four players on the riverfront.
+  const HERO = [[1, 5, 'hdb', 0], [2, 4, 'hdb', 0], [3, 5, 'hdb', 1], [5, 2, 'condo', 2], [6, 0, 'hdb', 3], [15, 3, 'condo', 3], [16, 4, 'condo', 3], [17, 2, 'gcb', 1], [19, 4, 'hdb', 2], [20, 5, 'gcb', 2]];
+  function heroSVG() {
+    const items = HERO.map(([slot, lvl, tier, k]) => ({ i: slot, slot, lvl, tier, own: COLORS[k], col: '#ffc21a', from: null }));
+    const who = seats.filter((x) => x.kind !== 'off').map((x, k) => `<g transform="translate(${50 + k * 84} 128) scale(1.2)">${Art.TOKENS[x.token].g}</g>`).join('');
+    return `<svg viewBox="0 0 400 176" aria-hidden="true" style="background:linear-gradient(#171a4a,#4b2a6b 60%,#e07a5f)">${Art.city(400, 170, items, 'night').replace(/^<svg[^>]*>/, '<g>').replace(/<\/svg>$/, '</g>')}${who}</svg>`;
+  }
   function draw() {
     if (view === 'home') return drawHome();
     el.innerHTML = `<div class="wrap"><div><button class="ghost back" id="back">\u2190 Back</button><h1>Custom game</h1></div>
@@ -1517,7 +1827,7 @@ function dailyResult() {
 
 // Anonymous play counts (GoatCounter, no cookies, no names). Only on the GitHub site.
 const STATS_ON = /(^|\.)github\.io$/.test(location.hostname) && !/[?&]nostats=1/.test(location.search);
-const APP_VER = '1.7.7';
+const APP_VER = '1.8.0';
 if (STATS_ON) {
   const g = document.createElement('script');
   g.async = true; g.src = 'https://gc.zgo.at/count.js';
@@ -1562,6 +1872,7 @@ function startGame(cfg) {
   else begin();
 }
 function begin() {
+  Object.assign(CITY, { sig: '', lvl: {}, hold: false, towers: {} }); BUILT.clear();
   sync();
   buildBoard();
   renderAll(); placeAll();
@@ -1657,11 +1968,10 @@ function coeSheet() {
   const ask = () => {
     let v = Math.min(cap, Math.round(cap * 0.2 / H.COE_STEP) * H.COE_STEP);
     soft(true); modalOpt({ need: 'Tap Place secret bid' });
-    openModal(`<div class="sheet coeSheet"><h3>COE bidding war${humans() > 1 ? ' \u00b7 ' + esc(pl.name) : ''}</h3><p>Bid in secret. Top bid pays and wins <b>${H.COE_PRIZE} Pick 1 of 2 rolls</b>. Everyone else pays nothing.</p>
-      <div class="coeWhat"><b>What is Pick 1 of 2 rolls?</b> On your turn you roll the dice twice, see where each roll lands you, and choose the better one. Dodge big rent or land on the place you want. You can use one on each of your next ${H.COE_PRIZE} turns.</div>
+    openModal(`<div class="sheet coeSheet"><h3>COE bidding war${humans() > 1 ? ' \u00b7 ' + esc(pl.name) : ''}</h3><p>Bid in secret. The top bid pays and wins <b>${H.COE_PRIZE} Pick 1 of 2 rolls</b>: roll twice, keep the better one. Good for dodging big rent. Everyone else pays nothing.</p>
       <div class="coeAmt" id="cv">${fmt(v)}</div><input type="range" id="cr" min="0" max="${cap}" step="${H.COE_STEP}" value="${v}" aria-label="Your bid"${cap ? '' : ' disabled'}>
       <p class="hintc">You have ${fmt(pl.cash)}. Most you can bid: ${fmt(cap)}.</p>
-      <div class="row"><button class="go" id="cb">Seal bid</button><button class="alt" id="coePass">Pass (bid $0)</button></div></div>`, (m) => {
+      <div class="row"><button class="big" id="cb">Seal bid</button><button class="alt" id="coePass">Pass (bid $0)</button></div></div>`, (m) => {
       const r = $('#cr', m), cv = $('#cv', m);
       r.oninput = () => { v = +r.value; cv.textContent = fmt(v); };
       $('#cb', m).onclick = () => { Snd.stamp(); closeModal(); act(H.coeBid, v); };
@@ -2245,7 +2555,7 @@ async function guestMsg(m) {
     clearTimeout(botTimer);
     busy = true; renderActs();
     S = m.S;
-    try { await play(m.ev || []); } finally { busy = false; sync(); renderAll(); placeAll(); next(); }
+    try { await play(m.ev || []); } finally { stageOff(); busy = false; sync(); renderAll(); placeAll(); next(); }
   } else if (m.t === 'st' && S) {
     const was = busy; S = m.S; busy = false;
     sync(); renderAll(); placeAll();
@@ -2292,7 +2602,7 @@ function checkUpdate() {
 const joinParam = (() => { try { return (new URLSearchParams(location.search).get('join') || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4); } catch (e) { return ''; } })();
 
 // test hooks
-window.__huat = { get S() { return S; }, set S(v) { S = v; }, act, H, next, sync, renderAll, placeAll, buildBoard, get busy() { return busy; }, get NET() { return NET; }, onlineSheet };
+window.__huat = { get S() { return S; }, set S(v) { S = v; }, act, H, next, sync, renderAll, placeAll, buildBoard, get busy() { return busy; }, get NET() { return NET; }, onlineSheet, COLORS };
 setup();
 if (joinParam) onlineSheet(joinParam);
 checkUpdate();

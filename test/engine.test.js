@@ -729,3 +729,89 @@ test('1.7 bots finish 15-round games with COE and new sabotage', () => {
     assert.strictEqual(s.phase, 'over', 'seed ' + seed + ' stuck in ' + s.phase);
   }
 });
+
+// ---------- 1.8 ----------
+const four = (over = {}) => H.newGame(Object.assign({ players: ['You', 'Ah Beng', 'Auntie Mei', 'Uncle Lim'].map((name, i) => ({ name, kind: i ? 'bot' : 'human', token: [0, 3, 1, 5][i], color: '#000' })), maxRounds: 15, powers: false }, over), 11);
+
+test('1.8 danger rolls: big rents in reach are listed with fair odds, and safe cases are not', () => {
+  const s = four();
+  assert.strictEqual(H.dangers(s, 0), null, 'nothing owned, nothing to fear');
+  [6, 8, 9].forEach((i) => { s.own[i] = 1; s.lvl[i] = 4; });
+  const r = H.dangers(s, 0);
+  assert.deepStrictEqual(r.at.map((x) => x.i), [6, 8, 9]);
+  assert.strictEqual(r.chance, 5 + 5 + 4, '6, 8 and 9 come up on 14 of 36 rolls');
+  assert.strictEqual(r.pain, 2);
+  assert.strictEqual(r.max, H.rentDue(s, 0, 9, 9));
+  assert.strictEqual(H.dangers(s, 1), null, 'your own places are safe');
+  s.mort[6] = true; assert.deepStrictEqual(H.dangers(s, 0).at.map((x) => x.i), [8, 9]); s.mort[6] = false;
+  s.players[0].item = 'shield'; assert.strictEqual(H.dangers(s, 0), null, 'a Rent Shield covers it'); s.players[0].item = null;
+  s.players[1].rentOff = s.round; assert.strictEqual(H.dangers(s, 0), null, 'no rent while the MP complaint runs'); s.players[1].rentOff = 0;
+  s.players[0].jail = true; assert.strictEqual(H.dangers(s, 0), null); s.players[0].jail = false;
+  // a small rent hurts when you are nearly broke, but pocket change never does
+  s.lvl.fill(0); [6, 8, 9].forEach((i) => { s.lvl[i] = 1; });
+  s.players[0].cash = 15000; assert.strictEqual(H.dangers(s, 0), null);
+  s.players[0].cash = 1500; assert.strictEqual(H.dangers(s, 0).pain, 1);
+});
+
+test('1.8 the dice event says whether the roll hit, or how close it was', () => {
+  let hits = 0, misses = 0;
+  for (let seed = 0; seed < 400; seed++) {
+    const s = four(); s.seed = seed;
+    [6, 8, 9].forEach((i) => { s.own[i] = 1; s.lvl[i] = 4; });
+    const ev = H.roll(s), e = ev.find((x) => x.t === 'dice'), sum = e.d[0] + e.d[1], rent = ev.find((x) => x.t === 'rent');
+    if ([6, 8, 9].includes(sum)) { hits++; assert.ok(e.risk.hit && !e.risk.miss); assert.strictEqual(rent.i, sum); assert.strictEqual(rent.pain, 2); assert.strictEqual(rent.amt, e.risk.at.find((x) => x.i === sum).amt); }
+    else { misses++; assert.ok(!e.risk.hit); assert.strictEqual(e.risk.miss.by, Math.min(...[6, 8, 9].map((i) => Math.abs(i - sum)))); }
+  }
+  assert.ok(hits > 100 && misses > 100);
+  const t = four(); [6, 8, 9].forEach((i) => { t.own[i] = 1; t.lvl[i] = 4; });
+  assert.strictEqual(H.roll(t, [3, 3])[0].risk, null, 'a hand-picked roll has no suspense');
+});
+
+test('1.8 double rent runs for the last 3 rounds, with no COE or wild events in them', () => {
+  const s = four();
+  for (const [r, on] of [[12, false], [13, true], [14, true], [15, true], [16, false]]) { s.round = r; assert.strictEqual(H.finalRound(s), on, 'round ' + r); }
+  s.round = 14; assert.strictEqual(H.lastRound(s), false); s.round = 15; assert.strictEqual(H.lastRound(s), true);
+  s.maxRounds = 0; assert.strictEqual(H.finalRound(s), false);
+  for (let k = 0; k < 40; k++) {
+    const g = four(); g.seed = k * 77; g.players.forEach((p) => { p.kind = 'bot'; });
+    let n = 0, shown = 0;
+    while (g.phase !== 'over' && n++ < 20000) for (const e of H.botStep(g)) {
+      if (e.t === 'finalRound') { shown++; assert.strictEqual(g.round, 13); assert.strictEqual(e.rounds, 3); }
+      if (e.t === 'coeStart' || e.t === 'wild') assert.ok(g.round < 13);
+    }
+    if (g.round > 13) assert.strictEqual(shown, 1);
+  }
+});
+
+test('1.8 first game leaves out COE, sabotage and rumours', () => {
+  for (let k = 0; k < 40; k++) {
+    const g = four({ simple: true, powers: true, ballot: true }); g.seed = k * 131; g.players.forEach((p) => { p.kind = 'bot'; });
+    let n = 0;
+    while (g.phase !== 'over' && n++ < 20000) for (const e of H.botStep(g)) assert.ok(!['coeStart', 'rumour', 'sabGet', 'sab'].includes(e.t), e.t);
+    assert.strictEqual(g.phase, 'over');
+  }
+});
+
+test('1.8 Moment of the Game: remembers rent, escapes, comebacks and the worst deal', () => {
+  const s = four();
+  // You trade Punggol away, Ah Beng completes the set, and you pay for it later
+  s.own[6] = s.own[8] = 1; s.own[9] = 0;
+  assert.ok(H.applyTrade(s, { from: 1, to: 0, give: [], get: [9], cashGive: 2000, cashGet: 0 }).length);
+  assert.deepStrictEqual([s.sold.B.p, s.sold.B.to, s.sold.B.cash], [0, 1, 2000]);
+  [6, 8, 9].forEach((i) => { s.lvl[i] = 3; });
+  H.roll(s, [3, 3]);
+  assert.ok(s.sold.B.paid > 2000);
+  const best = H.bestMoments(s);
+  assert.strictEqual(best[0].kind, 'deal');
+  assert.ok(best.some((m) => m.kind === 'hit' && m.p === 0 && m.to === 1 && m.i === 6));
+  for (let i = 1; i < best.length; i++) assert.ok(best[i - 1].score >= best[i].score);
+  // most full games have a story to tell, and the state still saves as plain JSON
+  let told = 0;
+  for (let k = 0; k < 60; k++) {
+    let g = four({ ballot: true }); g.seed = k * 919; g.players.forEach((p) => { p.kind = 'bot'; });
+    let n = 0; while (g.phase !== 'over' && n++ < 20000) { H.botStep(g); if (n % 50 === 0) g = JSON.parse(JSON.stringify(g)); }
+    if (H.bestMoments(g).length) told++;
+    assert.strictEqual(g.hist.length >= 2, true);
+  }
+  assert.ok(told > 50, 'told ' + told);
+});

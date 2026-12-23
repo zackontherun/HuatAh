@@ -12,7 +12,20 @@ Build from source: `node build.js` bundles `src/` into `dist/index.html`. Tests:
 
 Tick **Steady rent** in Custom Game for a 10- or 25-round game. Leave it off for the original rules. In-progress games keep the rules they started with.
 
-Each round ends with a bank payment to every player for their unmortgaged homes. The payment is based on list price, rounded to the nearest $10k per home. A single property earns 1%, a complete set earns 2%, one to four storeys earn 3–6%, and a tower earns 8%. Buildings of three storeys or more charge about 35% less landing rent. News and final-round multipliers affect landing rent only.
+Each round ends with a bank payment to every player for their unmortgaged homes. The payment is based on list price, rounded to the nearest $10k per home. A single property earns 1%, a complete set earns 2%, one to four storeys earn 3–6%, and a tower earns 8%. Buildings of three storeys or more charge about 35% less landing rent. News and Huat Hour (the last 3 rounds) affect landing rent only.
+
+## What's new in 1.8
+
+- **Danger rolls:** when a big rent is in reach, the squares that would hurt light up red and the game shows your odds. The board dims, the camera moves in and the last three steps slow down. A miss gets a HENG AH!, a hit gets a WALAO!
+- **A city that grows:** every home stands in the middle of the board in its owner's colour, and storeys rise as they are built. Night falls for Huat Hour.
+- **Huat Hour:** landing rent is doubled in the last 3 rounds, not only the last one.
+- **Moment of the Game:** the end screen opens with the biggest hit, escape, deal or comeback, and makes a picture to share.
+- **Play now has 3 bots.** COE bidding, sabotage cards and kopitiam rumours unlock after your first finished game.
+- **Balance:** a storey costs $1M on condos (was $1.5M) and $1.2M on landed homes (was $2M). En bloc pays 2x (was 3x).
+- **Fairer deals:** a deal offer warns you when it completes someone's set.
+- Banners no longer cover bid controls, and the bail button shows the price you will pay.
+- Player colours changed so they no longer match the district colours.
+- Online: everyone in a room needs version 1.8.0.
 
 ### What's new in 1.7.7
 

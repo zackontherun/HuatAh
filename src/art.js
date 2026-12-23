@@ -47,21 +47,66 @@ var Art = (() => {
     if (q.type === 'tax') return svg(q.name === 'GST' ? ICON.gst() : ICON.erp(), vb);
     return svg(ICON[q.type](), vb);
   }
-  // Skyline poster for the middle of the board
-  function skyline() {
-    const blocks = [];
-    let x = 0;
-    const cols = ['#f4d6a0', '#f7c6a3', '#e8b48e', '#f2dcb5', '#dcb28c'];
-    let k = 0;
-    while (x < 1200) {
-      const w = 34 + ((k * 37) % 30), h = 60 + ((k * 53) % 90), c = cols[k % cols.length];
-      blocks.push(`<rect x="${x}" y="${200 - h}" width="${w}" height="${h}" fill="${c}" opacity=".9"/>`);
-      for (let yy = 200 - h + 8; yy < 192; yy += 10) for (let xx = x + 5; xx < x + w - 6; xx += 9) blocks.push(`<rect x="${xx}" y="${yy}" width="4" height="4" fill="#fff6e0" opacity=".55"/>`);
-      x += w + 4 + ((k * 11) % 9);
-      k++;
+  // The players' own Singapore: every home bought or built adds a building in its owner's colour, so the
+  // middle of the board shows who is winning. Plain fills only, so the same drawing works inside the share picture.
+  // items: [{ i, slot (0 to 21), lvl (0 to 5), tier, own (owner colour), col (district colour), from (old height level, -1 = new) }]
+  const SKIES = {
+    day: { sil: '#e6dac3', sil2: '#ece2ce', water: '#cfdfdc', ripple: '#ffffff', ground: '#d8c9ac', win: '#ffffff', winOff: '#ffffff', off: 0.35, edge: '#ffffff' },
+    gold: { sil: '#e2b98a', sil2: '#ebc79c', water: '#e9b48a', ripple: '#fff3d6', ground: '#b98a5c', win: '#fff0c2', winOff: '#ffffff', off: 0.3, edge: '#fff3d6' },
+    night: { sil: '#2b3163', sil2: '#3a3a73', water: '#1d2350', ripple: '#ffcf70', ground: '#141838', win: '#ffe27a', winOff: '#8f9be0', off: 0.35, edge: '#aab6ff' },
+  };
+  const hash = (n) => { let t = (n + 1) * 2654435761 >>> 0; t ^= t >>> 15; return (Math.imul(t, 2246822519) >>> 0) / 4294967296; };
+  const cityHeight = (lvl, h) => h * [0.1, 0.21, 0.33, 0.46, 0.6, 0.76][lvl];
+  function cityBuilding(b, w, h, sky) {
+    const c = SKIES[sky], gap = w / 22;
+    const bw = Math.max(11, Math.min(42, gap * 1.28)) * (b.tier === 'hdb' ? 1.08 : b.tier === 'gcb' ? 1.02 : 0.86);
+    const base = h - h * 0.075, x = Math.max(1, Math.min(w - bw - 1, (b.slot + 0.5) * gap - bw / 2)), H0 = cityHeight(b.lvl, h) * (0.94 + hash(b.slot + 31) * 0.1), y = base - H0;
+    const n = (v) => Math.round(v * 10) / 10;
+    let g = '';
+    if (!b.lvl) { // a small home, so every purchase shows
+      g = `<path d="M${n(x)} ${n(base)}V${n(y + H0 * 0.42)}L${n(x + bw / 2)} ${n(y)}L${n(x + bw)} ${n(y + H0 * 0.42)}V${n(base)}z" fill="${b.own}"/><rect x="${n(x + bw * 0.36)}" y="${n(base - H0 * 0.34)}" width="${n(bw * 0.28)}" height="${n(H0 * 0.34)}" fill="${c.win}" opacity=".85"/>`;
+    } else {
+      const top = b.lvl === 5;
+      const roof = b.tier === 'condo' ? `M${n(x)} ${n(base)}V${n(y + bw * 0.22)}L${n(x + bw)} ${n(y)}V${n(base)}z` : `M${n(x)} ${n(base)}V${n(y)}H${n(x + bw)}V${n(base)}z`;
+      g += `<path d="${roof}" fill="${b.own}" stroke="${c.edge}" stroke-width="1" stroke-opacity=".55"/>`;
+      g += `<rect x="${n(x)}" y="${n(base - H0 * 0.4)}" width="${n(bw)}" height="${n(H0 * 0.4)}" fill="#000" opacity=".1"/><path d="M${n(x + bw * 0.8)} ${n(y + (b.tier === 'condo' ? bw * 0.05 : 0))}H${n(x + bw)}V${n(base)}H${n(x + bw * 0.8)}z" fill="#000" opacity=".18"/>`;
+      // windows, in two paths so a busy skyline stays light to draw
+      const cols = b.tier === 'hdb' ? 4 : 3, ww = bw * 0.72 / cols, rh = Math.max(5, h * 0.045), rows = Math.max(1, Math.floor((H0 - bw * 0.3) / rh));
+      let on = '', dark = '';
+      for (let r = 0; r < rows; r++) for (let k = 0; k < cols; k++) {
+        const d = `M${n(x + bw * 0.08 + k * ww)} ${n(y + bw * 0.28 + r * rh)}h${n(ww * 0.62)}v${n(rh * 0.5)}h${n(-ww * 0.62)}z`;
+        if (hash(b.slot * 97 + r * 13 + k * 7) < (sky === 'night' ? 0.68 : 0.8)) on += d; else dark += d;
+      }
+      g += `<path d="${on}" fill="${c.win}" opacity="${sky === 'night' ? 0.95 : 0.6}"/><path d="${dark}" fill="${c.winOff}" opacity="${c.off * 0.6}"/>`;
+      if (b.tier === 'hdb' && !top) g += `<rect x="${n(x + bw * 0.3)}" y="${n(y - h * 0.022)}" width="${n(bw * 0.3)}" height="${n(h * 0.022)}" fill="${b.own}"/>`;
+      if (b.tier === 'gcb' && !top) g += `<path d="M${n(x - bw * 0.06)} ${n(y)}L${n(x + bw / 2)} ${n(y - h * 0.045)}L${n(x + bw * 1.06)} ${n(y)}z" fill="${b.own}"/>`;
+      if (top) { // tower: gold crown and a beacon
+        const cw = bw * 1.12, cx = x - bw * 0.06, ch = h * 0.05;
+        g += `<path d="M${n(cx)} ${n(y + 1)}V${n(y - ch)}l${n(cw / 4)} ${n(ch * 0.55)}l${n(cw / 4)} ${n(-ch * 0.75)}l${n(cw / 4)} ${n(ch * 0.75)}l${n(cw / 4)} ${n(-ch * 0.55)}V${n(y + 1)}z" fill="#ffc21a" stroke="#a86a00" stroke-width=".8"/><circle class="beacon" cx="${n(x + bw / 2)}" cy="${n(y - ch * 1.45)}" r="${n(Math.max(1.6, h * 0.011))}" fill="#ff5b4a"/>`;
+      }
+      g += `<rect x="${n(x)}" y="${n(base - h * 0.02)}" width="${n(bw)}" height="${n(h * 0.02)}" fill="${b.col}"/>`;
     }
-    const palms = [90, 410, 760, 1050].map((px) => `<g transform="translate(${px} 160)"><path d="M0 40q4-22 0-40" stroke="#6b4a2b" stroke-width="4" fill="none"/>${[-60, -20, 20, 60, 100].map((a) => `<path d="M0 0q${Math.cos(a * Math.PI / 180) * 20} ${-8 + Math.sin(a * Math.PI / 180) * 10} ${Math.cos(a * Math.PI / 180) * 30} ${Math.sin(a * Math.PI / 180) * 20 + 4}" stroke="#2e8b4a" stroke-width="5" fill="none" stroke-linecap="round"/>`).join('')}</g>`).join('');
-    return `<svg class="sky" viewBox="0 0 1200 200" preserveAspectRatio="xMidYMax slice" aria-hidden="true"><defs><linearGradient id="sun" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe680"/><stop offset="1" stop-color="#ff9a3c"/></linearGradient></defs><circle cx="900" cy="80" r="55" fill="url(#sun)" opacity=".9"/>${blocks.join('')}${palms}</svg>`;
+    const up = b.from == null ? '' : ` class="rise" style="--d:${n(b.from < 0 ? H0 + 4 : Math.max(4, H0 - cityHeight(b.from, h)))}px"`;
+    return `<g${up} data-b="${b.i}">${g}</g>`;
+  }
+  // Faint landmarks behind the homes: Flyer, Esplanade, Marina Bay Sands, Gardens by the Bay.
+  function landmarks(w, h, sky) {
+    const c = SKIES[sky], base = h - h * 0.075, u = h * 0.0062, narrow = w < 420;
+    const at = (x, k, body) => `<g transform="translate(${(w * x).toFixed(1)} ${base.toFixed(1)}) scale(${(u * k).toFixed(3)})">${body}</g>`;
+    const flyer = `<circle cx="0" cy="-46" r="34" fill="none" stroke="${c.sil}" stroke-width="4"/><path d="M0-46L-16 0M0-46L16 0M-34-46H34M0-80V-12M-24-70L24-22M24-70L-24-22" stroke="${c.sil}" stroke-width="2" fill="none"/>${[0, 45, 90, 135, 180, 225, 270, 315].map((a) => `<circle cx="${(34 * Math.cos(a * Math.PI / 180)).toFixed(1)}" cy="${(-46 + 34 * Math.sin(a * Math.PI / 180)).toFixed(1)}" r="3.4" fill="${c.sil}"/>`).join('')}`;
+    const esp = `<path d="M-44 0Q-40-30-16-30Q4-30 8 0z" fill="${c.sil2}"/><path d="M2 0Q8-34 32-34Q54-34 58 0z" fill="${c.sil2}"/><path d="M-38-14l6-6 6 6 6-6 6 6 6-6 6 6M12-16l6-6 6 6 6-6 6 6 6-6 6 6" stroke="${c.sil}" stroke-width="2" fill="none"/>`;
+    const mbs = `<path d="M-50 0L-43-72h15L-24 0zM-14 0L-10-72H6L12 0zM22 0L26-72h15L50 0z" fill="${c.sil}"/><path d="M-60-72Q-4-92 66-80Q70-74 58-70H-50Q-58-70-60-72z" fill="${c.sil}"/>`;
+    const tree = `<path d="M-3 0L-4-40Q-8-52-20-60Q0-54 20-60Q8-52 4-40L3 0z" fill="${c.sil2}"/><path d="M-22-60Q0-50 22-60" stroke="${c.sil}" stroke-width="3" fill="none"/>`;
+    return narrow
+      ? at(0.17, 1, flyer) + at(0.6, 1.05, mbs) + at(0.93, 1, tree)
+      : at(0.1, 1.15, flyer) + at(0.3, 0.95, esp) + at(0.58, 1.3, mbs) + at(0.83, 1.2, tree) + at(0.88, 0.95, tree) + at(0.94, 1.1, tree);
+  }
+  function city(w, h, items, sky = 'day') {
+    const c = SKIES[sky], g = h * 0.075;
+    const row = (even) => items.filter((b) => (b.slot % 2 === 0) === even).map((b) => cityBuilding(b, w, h, sky)).join('');
+    let rip = '';
+    for (let k = 0; k < w / 26; k++) rip += `M${(k * 26 + hash(k) * 14).toFixed(0)} ${(h - g * (0.15 + hash(k + 50) * 0.5)).toFixed(1)}h${(6 + hash(k + 9) * 10).toFixed(0)}`;
+    return `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" aria-hidden="true">${landmarks(w, h, sky)}${row(true)}${row(false)}<rect x="0" y="${(h - g).toFixed(1)}" width="${w}" height="${g.toFixed(1)}" fill="${c.water}"/><rect x="0" y="${(h - g).toFixed(1)}" width="${w}" height="${(g * 0.28).toFixed(1)}" fill="${c.ground}"/><path d="${rip}" stroke="${c.ripple}" stroke-width="1.6" stroke-linecap="round" opacity=".55"/></svg>`;
   }
   const DIE_PIPS = { 1: [[1, 1]], 2: [[0, 0], [2, 2]], 3: [[0, 0], [1, 1], [2, 2]], 4: [[0, 0], [2, 0], [0, 2], [2, 2]], 5: [[0, 0], [2, 0], [1, 1], [0, 2], [2, 2]], 6: [[0, 0], [2, 0], [0, 1], [2, 1], [0, 2], [2, 2]] };
   const die = (n) => svg(`<defs><linearGradient id="dg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#f1e6cc"/></linearGradient></defs><rect x="1.5" y="3" width="37" height="36" rx="9" fill="#c9b48a"/><rect x="1.5" y="1" width="37" height="35" rx="9" fill="url(#dg)" stroke="#d9c9a3" stroke-width="1.5"/>${DIE_PIPS[n].map(([c, r]) => `<circle cx="${10 + c * 10}" cy="${9 + r * 9}" r="3.8" fill="${n === 1 || n === 4 ? '#c8102e' : '#2a1a12'}"/>`).join('')}`);
@@ -77,5 +122,5 @@ var Art = (() => {
       ${top ? '<path d="M11 4V0l5 2 3-2 3 2 5-2v4z" fill="#ffb900"/>' : ''}
       <path d="M4 35H36" stroke="#374761" stroke-width="2" stroke-linecap="round"/>`);
   }
-  return { TOKENS, building, token, sqIcon, skyline, die, ICON, svg };
+  return { TOKENS, building, token, sqIcon, city, SKIES, die, ICON, svg };
 })();

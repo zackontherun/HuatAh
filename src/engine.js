@@ -6,9 +6,9 @@ var Huat = (() => {
     B: { name: 'BTO North East', color: '#4fb3d9', house: 500, tier: 'hdb' },
     C: { name: 'Resale Mature Estates', color: '#d1478f', house: 1000, tier: 'hdb' },
     D: { name: 'Million-dollar Resale', color: '#f08a24', house: 1000, tier: 'hdb' },
-    E: { name: 'City Fringe Condos', color: '#e23b3b', house: 1500, tier: 'condo' },
-    F: { name: 'Downtown Condos', color: '#f2c21b', house: 1500, tier: 'condo' },
-    G: { name: 'Landed & GCB', color: '#1f9d55', house: 2000, tier: 'gcb' },
+    E: { name: 'City Fringe Condos', color: '#e23b3b', house: 1000, tier: 'condo' },
+    F: { name: 'Downtown Condos', color: '#f2c21b', house: 1000, tier: 'condo' },
+    G: { name: 'Landed & GCB', color: '#1f9d55', house: 1200, tier: 'gcb' },
   };
   const MRT_COLORS = { NS: '#d42e12', EW: '#009645', CC: '#fa9e0d', TE: '#9d5b25' };
   const P = (name, group, price, short) => ({ type: 'prop', name, group, price, short: short || name });
@@ -212,6 +212,8 @@ var Huat = (() => {
   }
   const shuffle = (s, n) => { const a = [...Array(n).keys()]; for (let i = n - 1; i > 0; i--) { const j = Math.floor(rng(s) * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
+  const freshDeck = (s, deck) => { const list = deck === 'ang' ? ANG : KOPI; return shuffle(s, list.length).filter((x) => !(s.simple && list[x].act[0] === 'sab')); };
+
   // ---------- Setup ----------
   function newGame(cfg, seed) {
     const s = {
@@ -225,19 +227,21 @@ var Huat = (() => {
       own: Array(N).fill(-1), lvl: Array(N).fill(0), mort: Array(N).fill(false),
       turn: 0, phase: 'roll', round: 1, maxRounds: cfg.maxRounds || 0, botStyle: cfg.botStyle || 'kiasu',
       decks: {}, dice: [0, 0], debt: null, winner: -1, again: false, lastCard: null, turns: 0,
+      simple: !!cfg.simple, // first game: no COE, sabotage or rumours
       chaos: !!cfg.chaos, auctions: cfg.auctions !== false, powers: cfg.powers !== false, daily: cfg.daily || null,
     };
-    s.decks.ang = shuffle(s, ANG.length);
-    s.decks.kopi = shuffle(s, KOPI.length);
+    s.decks.ang = freshDeck(s, 'ang');
+    s.decks.kopi = freshDeck(s, 'kopi');
     s.decks.news = shuffle(s, NEWS.length);
     s.news = null;
     s.stats = s.players.map(() => blankStat());
     s.decks.angOut = []; s.decks.kopiOut = []; // held exemption cards (not in deck)
     if (cfg.ballot) ballot(s);
     s.players.forEach((pl, p) => {
-      if (pw(s, p) === 'otter') pl.sabs.push('slipper');
+      if (pw(s, p) === 'otter' && !s.simple) pl.sabs.push('slipper');
       if (s.chaos && pl.sabs.length < SAB_MAX) pl.sabs.push(SAB_KEYS[Math.floor(rng(s) * SAB_KEYS.length)]);
     });
+    logWorth(s);
     return s;
   }
   // BTO Ballot start: each player gets 2 HDB-tier homes from different estates, paid
@@ -275,7 +279,11 @@ var Huat = (() => {
     const ahead = alive.filter((o) => o.id !== p && netWorth(s, o.id) > me).length;
     return ahead / (alive.length - 1);
   }
-  const finalRound = (s) => !!s.maxRounds && s.maxRounds > 1 && s.round === s.maxRounds;
+  // The final stretch: landing rent doubles for the last 3 rounds (only the last one in a very short game).
+  const FINAL_ROUNDS = 3;
+  const finalLen = (s) => (s.maxRounds > FINAL_ROUNDS ? FINAL_ROUNDS : 1);
+  const finalRound = (s) => !!s.maxRounds && s.maxRounds > 1 && s.round > s.maxRounds - finalLen(s) && s.round <= s.maxRounds;
+  const lastRound = (s) => !!s.maxRounds && s.maxRounds > 1 && s.round === s.maxRounds;
   function giveItem(s, p, ev) {
     const pl = s.players[p];
     if (pl.item || pl.out) return;
@@ -306,6 +314,7 @@ var Huat = (() => {
   }
   // ---------- Sabotage ----------
   function giveSab(s, p, ev, key) {
+    if (s.simple) return;
     const pl = s.players[p];
     pl.sabs = pl.sabs || [];
     if (pl.sabs.length >= SAB_MAX) { ev.push({ t: 'log', text: say(pl.name, 'hold') + ' 2 sabotage cards already, so this one goes back.' }); return; }
@@ -452,13 +461,73 @@ var Huat = (() => {
     const i = destOf(s, p, sum), q = SQ[i], o = s.own[i];
     if (BUYABLE(q)) {
       if (o < 0) return s.players[p].cash >= q.price ? -400 : 0;
-      if (o === p || s.mort[i] || s.cb === s.round || s.players[o].rentOff >= s.round) return 0;
-      return landingRent(s, i, sum) * (finalRound(s) ? 2 : 1);
+      return rentDue(s, p, i, sum);
     }
     if (q.type === 'tax') return q.amount;
     if (q.type === 'gotekong') return 800;
     if (q.type === 'ang' || q.type === 'hawker') return -200;
     return 0;
+  }
+  // What player p would pay in rent for landing on square i right now (0 = nothing to pay).
+  function rentDue(s, p, i, sum, mult = 1) {
+    const o = s.own[i];
+    if (!BUYABLE(SQ[i]) || o < 0 || o === p || s.mort[i] || s.cb === s.round || s.players[o].rentOff >= s.round) return 0;
+    const rent = landingRent(s, i, sum, mult);
+    return pw(s, p) === 'cat' ? Math.round(rent * 0.85 / 10) * 10 : rent;
+  }
+  // How badly a rent hurts: 0 = everyday, 1 = big ($1M, or a fifth of your cash), 2 = huge ($3M, or half your cash).
+  const BIG_RENT = 1000, HUGE_RENT = 3000, BIG_FLOOR = 600;
+  function rentPain(s, p, amt) {
+    const cash = Math.max(0, s.players[p].cash);
+    if (amt >= HUGE_RENT || (amt >= BIG_RENT && amt >= cash * 0.5)) return 2;
+    return amt >= BIG_RENT || (amt >= BIG_FLOOR && amt >= cash * 0.2) ? 1 : 0;
+  }
+  // Danger roll: the big rents player p could land on with the next roll. null when there are none.
+  // chance = how many of the 36 dice results hit one; pain = the worst of them.
+  const ODDS = [0, 0, 1, 2, 3, 4, 5, 6, 5, 4, 3, 2, 1];
+  function dangers(s, p = s.turn) {
+    const pl = s.players[p];
+    if (!pl || pl.out || pl.jail || pl.item === 'shield') return null;
+    const at = [];
+    let chance = 0, max = 0, pain = 0;
+    for (let sum = 2; sum <= 12; sum++) {
+      const i = destOf(s, p, sum), amt = rentDue(s, p, i, sum), hurt = rentPain(s, p, amt);
+      if (!hurt) continue;
+      at.push({ i, amt, sum }); chance += ODDS[sum]; max = Math.max(max, amt); pain = Math.max(pain, hurt);
+    }
+    return at.length ? { at, chance, max, pain } : null;
+  }
+  // ---------- Moment of the Game ----------
+  // Remembers the best story of each kind; the results screen tells the highest score. Lives in the
+  // game state, so saved games keep it and online guests see it too.
+  function remember(s, kind, score, data) {
+    s.moments = s.moments || {};
+    if ([data.p, data.to].some((k) => k >= 0 && s.players[k].kind !== 'bot')) score *= 1.35; // people's own stories come first
+    const old = s.moments[kind];
+    if (!old || score > old.score) s.moments[kind] = Object.assign({ kind, score: Math.round(score), round: s.round }, data);
+  }
+  // Net worth of everyone at the start of each round, for the race chart.
+  function logWorth(s) {
+    s.hist = s.hist || [];
+    s.hist[s.round - 1] = s.players.map((pl, p) => (pl.out ? 0 : netWorth(s, p)));
+  }
+  // The stories worth telling, best first.
+  function bestMoments(s) {
+    const list = Object.values(s.moments || {});
+    const sold = Object.values(s.sold || {}).filter((d) => d.paid >= 1500 && d.paid > d.cash);
+    sold.sort((a, b) => b.paid - a.paid);
+    if (sold[0]) list.push(Object.assign({ kind: 'deal', score: Math.round(sold[0].paid * (s.players[sold[0].p].kind !== 'bot' ? 2 : 1.4)) }, sold[0]));
+    if (s.winner >= 0 && s.hist && s.hist.length >= 6 && !s.players[s.winner].out) {
+      // comeback: the winner was dead last from halfway on
+      const n = s.players.length, w = s.winner;
+      for (let r = s.hist.length - 1; r >= Math.floor(s.hist.length / 2); r--) {
+        const row = s.hist[r];
+        if (!row || n < 3) continue;
+        const top = Math.max(...row), last = row.every((v, k) => k === w || v === 0 || v > row[w]);
+        if (last && row[w] > 0 && top > row[w]) { list.push({ kind: 'comeback', score: 3000 + (top - row[w]) * 0.6, p: w, round: r + 1, gap: top - row[w] }); break; }
+      }
+    }
+    return list.sort((a, b) => b.score - a.score);
   }
   function stat(s, p) { if (!s.stats) s.stats = s.players.map(() => blankStat()); if (!s.stats[p]) s.stats[p] = blankStat(); return s.stats[p]; }
   const say = (name, verb, third = verb + 's') => name + ' ' + (name === 'You' ? verb : third);
@@ -481,7 +550,7 @@ var Huat = (() => {
   }
   // The round before a headline, the kopitiam hears a rumour of it, so players can plan.
   function rumour(s, ev) {
-    if (s.rumour != null) return;
+    if (s.rumour != null || s.simple) return;
     s.rumour = nextNews(s);
     const n = NEWS[s.rumour];
     ev.push({ t: 'rumour', idx: s.rumour, head: n.head, text: n.text, jacket: !!n.jacket });
@@ -639,6 +708,7 @@ var Huat = (() => {
     });
     pl.cash = 0; pl.free = 0; pl.out = true; pl.jail = false;
     s.debt = null; s.pendingMove = 0;
+    if (to >= 0) remember(s, 'broke', 4500, { p, to, i: pl.pos });
     ev.push({ t: 'bankrupt', p, to });
     ev.push({ t: 'banner', text: 'GG!', sub: say(pl.name, 'are', 'is') + ' bankrupt', kind: 'bad' });
     if (alive(s).length <= 1) finish(s, ev);
@@ -646,6 +716,8 @@ var Huat = (() => {
   }
   function finish(s, ev) {
     s.phase = 'over';
+    s.hist = s.hist || [];
+    s.hist.push(s.players.map((pl, p) => (pl.out ? 0 : netWorth(s, p))));
     let best = -1, bv = -Infinity;
     s.players.forEach((pl, i) => { if (!pl.out) { const v = netWorth(s, i); if (v > bv) { bv = v; best = i; } } });
     s.winner = best;
@@ -692,15 +764,17 @@ var Huat = (() => {
       if (s.mort[q.i]) { ev.push({ t: 'log', text: q.name + ' is mortgaged. No rent.' }); return; }
       if (s.cb === s.round) { ev.push({ t: 'log', text: 'Circuit breaker: no rent this round. Phew!' }); return; }
       if (s.players[o].rentOff >= s.round) { ev.push({ t: 'rentOff', p, to: o, i: q.i, text: possessive(s.players[o].name) + ' tenants complained to the MP. No rent here this round!' }); return; }
-      let rent = landingRent(s, q.i, s.dice[0] + s.dice[1], mult);
-      if (pw(s, p) === 'cat') rent = Math.round(rent * 0.85 / 10) * 10;
+      const rent = rentDue(s, p, q.i, s.dice[0] + s.dice[1], mult);
       if (pl.item === 'shield' && rent > 0) {
         pl.item = null;
         ev.push({ t: 'shield', p, to: o, i: q.i, amt: rent });
         return;
       }
-      ev.push({ t: 'rent', p, to: o, i: q.i, amt: rent, final: finalRound(s) });
+      const pain = rentPain(s, p, rent);
+      ev.push({ t: 'rent', p, to: o, i: q.i, amt: rent, final: finalRound(s), pain });
       stat(s, p).rentPaid += rent; stat(s, o).rentGot += rent;
+      if (pain) remember(s, 'hit', rent * (pain > 1 ? 1.2 : 1), { p, to: o, i: q.i, amt: rent, lvl: s.lvl[q.i] });
+      if (q.type === 'prop' && s.sold && s.sold[q.group] && s.sold[q.group].p === p && s.sold[q.group].to === o) s.sold[q.group].paid += rent;
       const ok = charge(s, p, rent, o, 'Rent for ' + q.name, ev);
       if (ok && rent >= 1500) ev.push({ t: 'banner', text: 'Kena!', sub: 'Paid ' + fmt(rent) + ' to ' + s.players[o].name, kind: 'bad', shake: true });
       return;
@@ -735,7 +809,7 @@ var Huat = (() => {
     let d = s.decks[deck];
     if (!d.length) { // reshuffle excluding held exemption cards
       const held = s.decks[deck + 'Out'];
-      d = s.decks[deck] = shuffle(s, list.length).filter((x) => !held.includes(x));
+      d = s.decks[deck] = freshDeck(s, deck).filter((x) => !held.includes(x));
     }
     const idx = d.shift();
     const c = list[idx];
@@ -798,7 +872,7 @@ var Huat = (() => {
     const won = rng(s) < g.chance;
     addCash(s, g.p, -g.cost, 'Lobang', ev);
     ev.push({ t: 'gambleResult', p: g.p, yes: true, won, cost: g.cost, prize: g.prize, text: won ? c.win : c.lose });
-    if (won) { addCash(s, g.p, g.prize, 'Lobang', ev); stat(s, g.p).lobang = (stat(s, g.p).lobang || 0) + g.prize - g.cost; }
+    if (won) { remember(s, 'lobang', (g.prize - g.cost) * 0.9, { p: g.p, amt: g.prize, cost: g.cost }); addCash(s, g.p, g.prize, 'Lobang', ev); stat(s, g.p).lobang = (stat(s, g.p).lobang || 0) + g.prize - g.cost; }
     else stat(s, g.p).lobang = (stat(s, g.p).lobang || 0) - g.cost;
     return ev;
   }
@@ -808,13 +882,14 @@ var Huat = (() => {
     const pick = (a) => a[Math.floor(rng(s) * a.length)];
     const kinds = shuffle(s, 4);
     for (const k of kinds) {
-      if (k === 0) { // en bloc: developer buys a plain home at 3x
+      if (k === 0) { // en bloc: developer buys a plain home at double the price
         const opts = SQ.filter((q) => q.type === 'prop' && s.own[q.i] >= 0 && !s.players[s.own[q.i]].out && !s.lvl[q.i] && !s.mort[q.i] && !groupOwned(s, q.group, s.own[q.i]));
         if (!opts.length) continue;
-        const q = pick(opts), o = s.own[q.i], pay = q.price * 3;
+        const q = pick(opts), o = s.own[q.i], pay = q.price * 2;
         s.own[q.i] = -1;
-        ev.push({ t: 'wild', kind: 'enbloc', p: o, i: q.i, head: 'En bloc jackpot!', text: 'A developer buys ' + possessive(s.players[o].name) + ' ' + q.name + ' home for 3 times the price: ' + fmt(pay) + '! It goes back on the market.' });
+        ev.push({ t: 'wild', kind: 'enbloc', p: o, i: q.i, head: 'En bloc jackpot!', text: 'A developer buys ' + possessive(s.players[o].name) + ' ' + q.name + ' home for double the price: ' + fmt(pay) + '! It goes back on the market.' });
         addCash(s, o, pay, 'En bloc', ev);
+        remember(s, 'enbloc', pay * 0.45, { p: o, i: q.i, amt: pay });
         return true;
       }
       if (k === 1) { // inheritance: furthest behind gets a free home
@@ -857,7 +932,8 @@ var Huat = (() => {
     const d = forced || [1 + Math.floor(rng(s) * 6), 1 + Math.floor(rng(s) * 6)];
     s.dice = d;
     const dbl = d[0] === d[1];
-    ev.push({ t: 'dice', d, p: s.turn });
+    const risk = forced ? null : dangers(s); // no suspense when the roll was hand-picked
+    ev.push({ t: 'dice', d, p: s.turn, risk });
     if (pl.jail) {
       pl.jailTurns++;
       if (dbl) {
@@ -881,8 +957,19 @@ var Huat = (() => {
       if (pl.doubles >= 3) { ev.push({ t: 'log', text: 'Three doubles in a row! Speeding.' }); sendTekong(s, s.turn, ev); return ev; }
       s.again = true;
     } else { s.again = false; pl.doubles = 0; }
+    if (risk) dodge(s, risk, d[0] + d[1], ev);
     doMove(s, d[0] + d[1], ev);
     return ev;
+  }
+  // Rolled past the big rents: note the narrowest escape on the dice event for the "Heng ah!" show.
+  function dodge(s, risk, sum, ev) {
+    if (risk.at.some((x) => x.sum === sum)) { risk.hit = true; return; }
+    const p = s.turn;
+    const near = risk.at.slice().sort((a, b) => Math.abs(a.sum - sum) - Math.abs(b.sum - sum) || b.amt - a.amt)[0];
+    const by = Math.abs(near.sum - sum);
+    risk.miss = { i: near.i, amt: near.amt, by, to: s.own[near.i] };
+    stat(s, p).dodged = (stat(s, p).dodged || 0) + 1;
+    if (by <= 2) remember(s, 'dodge', near.amt * (by === 1 ? 0.65 : 0.4), { p, to: s.own[near.i], i: near.i, amt: near.amt, by });
   }
   // MRT breakdown: pay for a Grab and roll as normal, or wait (no move) and get compensation.
   function stallChoice(s, grab) {
@@ -1054,14 +1141,15 @@ var Huat = (() => {
     s.turns++;
     s.phase = 'roll';
     if (s.maxRounds && s.round > s.maxRounds) { finish(s, ev); return ev; }
+    if (n === firstAlive(s)) logWorth(s);
     if (s.news && s.round >= s.news.until) { s.news = null; ev.push({ t: 'newsEnd' }); }
-    if (n === firstAlive(s) && finalRound(s) && !s.finalShown) { s.finalShown = true; ev.push({ t: 'finalRound' }); }
+    if (n === firstAlive(s) && finalRound(s) && !s.finalShown) { s.finalShown = true; ev.push({ t: 'finalRound', rounds: finalLen(s) }); }
     const every = s.chaos ? 2 : 3;
     if (n === firstAlive(s) && s.round > 1 && s.round % every === 0 && s.lastNewsRound !== s.round) { s.lastNewsRound = s.round; drawNews(s, ev); }
     else if (n === firstAlive(s) && s.round % every === every - 1 && (!s.maxRounds || s.round < s.maxRounds)) rumour(s, ev);
     if (n === firstAlive(s) && s.round > 2 && !finalRound(s) && s.lastWild !== s.round && rng(s) < WILD_CHANCE * (s.chaos ? 3 : 1)) { s.lastWild = s.round; wild(s, ev); }
     ev.push({ t: 'turn', p: n });
-    if (n === firstAlive(s) && s.coeOn !== false && s.round % COE_EVERY === 0 && !finalRound(s) && s.lastCoe !== s.round && s.phase === 'roll') { s.lastCoe = s.round; startCoe(s, ev); }
+    if (n === firstAlive(s) && s.coeOn !== false && !s.simple && s.round % COE_EVERY === 0 && !finalRound(s) && s.lastCoe !== s.round && s.phase === 'roll') { s.lastCoe = s.round; startCoe(s, ev); }
     return ev;
   }
   function build(s, i) {
@@ -1093,7 +1181,7 @@ var Huat = (() => {
     if (!canSell(s, i, p)) return ev;
     s.lvl[i]--;
     addCash(s, p, SQ[i].houseCost / 2, 'Sold storey', ev);
-    ev.push({ t: 'build', i, lvl: s.lvl[i] });
+    ev.push({ t: 'build', i, lvl: s.lvl[i], down: true });
     return ev;
   }
   function mortgage(s, i, p = s.turn) {
@@ -1166,6 +1254,12 @@ var Huat = (() => {
     if (o.cashGive) { addCash(s, o.from, -o.cashGive, 'Trade', ev); addCash(s, o.to, o.cashGive, 'Trade', ev); }
     if (o.cashGet) { addCash(s, o.to, -o.cashGet, 'Trade', ev); addCash(s, o.from, o.cashGet, 'Trade', ev); }
     ev.push({ t: 'trade', o });
+    [[o.give, o.from, o.to, o.cashGet - o.cashGive], [o.get, o.to, o.from, o.cashGive - o.cashGet]].forEach(([sqs, p, to, cash]) => {
+      sqs.filter((i) => SQ[i].type === 'prop' && groupOwned(s, SQ[i].group, to)).forEach((i) => {
+        s.sold = s.sold || {};
+        s.sold[SQ[i].group] = { p, to, i, cash: Math.max(0, cash), round: s.round, paid: 0 };
+      });
+    });
     [o.from, o.to].forEach((p) => {
       const g = new Set([...o.give, ...o.get].filter((i) => SQ[i].type === 'prop').map((i) => SQ[i].group));
       g.forEach((gr) => { if (groupOwned(s, gr, p) && [...o.give, ...o.get].some((i) => SQ[i].group === gr && s.own[i] === p)) ev.push({ t: 'set', p, g: gr }); });
@@ -1403,6 +1497,7 @@ var Huat = (() => {
 
   return {
     SQ, N, GROUPS, NEWS_ROUNDS, tenants, stallChoice, GRAB, WAIT_PAY, coeBid, coeBidder, COE_MAX, COE_STEP, COE_PRIZE, COE_EVERY, POWERS, pw, priceFor, bailFor, aucBid, aucBidder, AUC_STEP, timeLeft, gamble, wild, SABS, SAB_MAX, giveSab, useSab, canSab, rollTwo, chooseRoll, destCost, destOf, haggle, withExtra, GROUP_SQ, MRT_COLORS, ANG, KOPI, NEWS, TEKONG, HAWKER, GOTEKONG, ANG_POOL, pickAng, ITEMS, useItem, giveItem, behind, finalRound, PAYDAY, START_CASH, BAIL, LEVEL_NAMES, MRT_RENT,
+    dangers, rentDue, rentPain, bestMoments, completesFor, finalLen, lastRound, ODDS,
     newGame, propose, answerProposal, roll, buy, decline, endTurn, build, sell, mortgage, unmortgage, jailPay, jailCard, payDebt, giveUp, autoRaise,
     applyTrade, tradeValid, botJudge, botStep, rentFor, canBuild, canSell, canMortgage, canUnmortgage, mortValue, unmortCost,
     setPlan, buildSet, landingRent, deedRent, income, lease, say, netWorth, liquidValue, groupOwned, fmt, BUYABLE, alive, finish,
