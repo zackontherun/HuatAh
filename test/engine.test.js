@@ -466,7 +466,7 @@ test('1.3 counteroffer: paying the ask works, a lowball gets a final middle pric
   assert.ok(finals === 200);
 });
 
-test('1.3 pick 1 of 2 rolls: once per lap, lands on the chosen roll, refreshes at Payday', () => {
+test('1.3 pick 1 of 2 rolls: every second lap, lands on the chosen roll, refreshes at Payday', () => {
   const s = H.newGame(cfg(2, 'human'), 12);
   const ev = H.rollTwo(s);
   assert.strictEqual(s.phase, 'choose');
@@ -482,10 +482,13 @@ test('1.3 pick 1 of 2 rolls: once per lap, lands on the chosen roll, refreshes a
   while (s.phase !== 'roll' || s.turn !== 0) { if (s.phase === 'end') H.endTurn(s); else if (s.phase === 'roll') { H.roll(s, [1, 2]); } else if (s.phase === 'buy') H.decline(s); else if (s.phase === 'gamble') H.gamble(s, false); else if (s.phase === 'pick') H.pickAng(s, 0); else if (s.phase === 'debt') H.payDebt(s); else break; }
   s.again = false; s.players[0].jail = false;
   assert.strictEqual(H.rollTwo(s).length, 0, 'used up this lap');
-  // passing Payday gives it back
-  s.players[0].pos = H.N - 2; s.players[0].item = 'taxman';
+  // 2.2.1: passing Payday gives it back every second lap
+  s.players[0].pos = H.N - 2; s.players[0].item = 'taxman'; s.players[0].laps = 0;
   H.roll(s, [1, 2]);
-  assert.strictEqual(s.players[0].pick2, true);
+  assert.strictEqual(s.players[0].pick2, false, 'not after one lap');
+  s.players[0].laps = 1; s.players[0].pos = H.N - 2; s.phase = 'roll'; s.turn = 0; s.again = false;
+  H.roll(s, [1, 2]);
+  assert.strictEqual(s.players[0].pick2, true, 'back after the second lap');
 });
 
 test('1.3 sabotage: each card works, slipper blocks, max 2 held', () => {

@@ -1249,7 +1249,7 @@ var Huat = (() => {
     return ev;
   }
   // ---------- COE bidding war: everyone bids in secret, highest pays and wins 3 "pick 1 of 2" rolls ----------
-  const COE_EVERY = 4, COE_MAX = 3000, COE_STEP = 100, COE_PRIZE = 3;
+  const COE_EVERY = 4, COE_MAX = 3000, COE_STEP = 100, COE_PRIZE = 2;
   function coeBidder(s) { return s.phase === 'coe' && s.coe ? s.coe.order[s.coe.at] : -1; }
   function startCoe(s, ev) {
     const order = s.players.filter((o) => !o.out).map((o) => o.id);
@@ -1455,7 +1455,8 @@ var Huat = (() => {
     return [];
   }
 
-  // ---------- Pick 1 of 2 rolls (once per lap) ----------
+  // ---------- Pick 1 of 2 rolls (one at the start, then every second lap) ----------
+  const PICK_LAPS = 2;
   function rollTwo(s) {
     const ev = [];
     const p = s.turn, pl = cur(s);
@@ -1768,7 +1769,9 @@ var Huat = (() => {
       if (ten > 0) { addCash(s, p, ten, 'Tenants', ev); stat(s, p).tenants = (stat(s, p).tenants || 0) + ten; ev.push({ t: 'tenants', p, amt: ten, text: 'Tenants pay ' + pl.name + ' ' + fmt(ten) + ' rent at Payday.' }); }
       if ((pl.sabs || []).length < SAB_MAX && (s.chaos || pw(s, p) === 'robo' || rng(s) < 0.5)) giveSab(s, p, ev); // Payday often comes with a sabotage card too
       giveItem(s, p, ev);
-      if (!pl.pick2) { pl.pick2 = true; ev.push({ t: 'log', text: say(pl.name, 'get') + ' a fresh Pick 1 of 2 rolls for this lap.' }); }
+      // A fresh Pick 1 of 2 every second lap: every lap let bots dodge owners' rents so often that big estates rarely paid.
+      pl.laps = (pl.laps || 0) + 1;
+      if (!pl.pick2 && pl.laps % PICK_LAPS === 0) { pl.pick2 = true; ev.push({ t: 'log', text: say(pl.name, 'get') + ' a fresh Pick 1 of 2 rolls.' }); }
     }
   }
   function sendTekong(s, p, ev) {
@@ -2557,7 +2560,7 @@ var Huat = (() => {
     SQ, N, GROUPS, NEWS_ROUNDS, tenants, stallChoice, GRAB, WAIT_PAY, coeBid, coeBidder, COE_MAX, COE_STEP, COE_PRIZE, COE_EVERY, POWERS, pw, priceFor, bailFor, aucBid, aucBidder, AUC_STEP, timeLeft, gamble, wild, SABS, SAB_MAX, giveSab, useSab, canSab, rollTwo, chooseRoll, destCost, destOf, haggle, withExtra, GROUP_SQ, MRT_COLORS, ANG, KOPI, NEWS, TEKONG, HAWKER, GOTEKONG, ANG_POOL, pickAng, ITEMS, useItem, giveItem, behind, finalRound, PAYDAY, START_CASH, BAIL, LEVEL_NAMES, MRT_RENT,
     SPIN_BETS, SPIN_PAYS, KOPI_ODDS, REELS, BIG_MAX, BIG_LIMIT, SPIN_MAX, POT_START, POT_CAP, POT_FEED, potShare, kindness, canSpin, spin, goBig, FOUR_PRICE, FOUR_EVERY, FOUR_SEED, fourPool, fourOff, fourLeft, canFour, buyFour,
     dangers, rentDue, rentPain, bestMoments, completesFor, finalLen, lastRound, ODDS, HUAT_MULT, luckOpen,
-    newGame, propose, answerProposal, counterProposal, COUNTER_ASKS, roll, buy, decline, endTurn, build, sell, mortgage, unmortgage, jailPay, jailCard, payDebt, giveUp, autoRaise,
+    PICK_LAPS, newGame, propose, answerProposal, counterProposal, COUNTER_ASKS, roll, buy, decline, endTurn, build, sell, mortgage, unmortgage, jailPay, jailCard, payDebt, giveUp, autoRaise,
     applyTrade, tradeValid, botJudge, botStep, rentFor, canBuild, canSell, canMortgage, canUnmortgage, mortValue, unmortCost,
     setPlan, buildSet, landingRent, deedRent, income, lease, say, netWorth, liquidValue, groupOwned, fmt, BUYABLE, alive, finish,
   };
@@ -3007,7 +3010,12 @@ const IC_SWAP = '<path d="M5 8h12l-3-3M19 16H7l3 3" stroke="#c8102e" stroke-widt
 const IC_SLOT = '<rect x="3" y="5" width="16" height="15" rx="3" fill="#d3122c"/><rect x="5" y="9" width="12" height="7" rx="1" fill="#fff"/><path d="M9 9v7M13 9v7" stroke="#d3122c"/><path d="M21 16V8" stroke="#8a5a00" stroke-width="2" stroke-linecap="round"/><circle cx="21" cy="6.5" r="2.2" fill="#ffc21a"/>';
 const MENU_IC = '<path d="M4 6h16M4 12h16M4 18h16" stroke="#7a0010" stroke-width="2.6" stroke-linecap="round"/>';
 let rsz = 0;
-addEventListener('resize', () => { clearTimeout(rsz); rsz = setTimeout(() => { if (S) buildBoard(); }, 120); });
+// Turning the phone: iOS sends resize before the new size and safe areas settle, and can leave the page
+// scrolled so taps land beside the buttons. Rebuild a few times as it settles, and scroll back to the top.
+const relayout = () => { clearTimeout(rsz); rsz = setTimeout(() => { try { scrollTo(0, 0); document.body.scrollTop = 0; } catch (e) { /* ignore */ } if (S) buildBoard(); }, 120); };
+addEventListener('resize', relayout);
+addEventListener('orientationchange', () => [200, 500, 1000].forEach((t) => setTimeout(relayout, t)));
+if (window.visualViewport) visualViewport.addEventListener('resize', relayout);
 
 function placeTok(k, hop = true) {
   const el = $('#t' + k); if (!el) return;
@@ -4590,7 +4598,7 @@ function dailyResult() {
 
 // Anonymous play counts (GoatCounter, no cookies, no names). Only on the GitHub site.
 const STATS_ON = /(^|\.)github\.io$/.test(location.hostname) && !/[?&]nostats=1/.test(location.search);
-const APP_VER = '2.2.0';
+const APP_VER = '2.2.1';
 if (STATS_ON) {
   const g = document.createElement('script');
   g.async = true; g.src = 'https://gc.zgo.at/count.js';
@@ -4803,7 +4811,7 @@ function twoInfo() {
   const p = S.players[S.turn], left = p.coe > 0 ? p.coe : 0;
   soft(true);
   openModal(`<div class="sheet choiceSheet twoInfo"><h2>Pick 1 of 2 rolls</h2><p>Roll the dice twice, see where each roll would land you, then choose the one you want. Handy for dodging big rent or landing on a place you want.</p>
-    <p class="hintc">${left ? 'You have ' + left + ' left from the COE bidding war.' : 'You get one each lap around the board.'} Using it now uses one up.</p>
+    <p class="hintc">${left ? 'You have ' + left + ' left from the COE bidding war.' : 'You get a fresh one every second lap around the board.'} Using it now uses one up.</p>
     <div class="row"><button class="go" id="twoGo">Roll twice now</button><button class="alt" id="twoNo">Not now</button></div></div>`, (m) => {
     $('#twoGo', m).onclick = () => { Snd.click(); closeModal(); act(H.rollTwo); };
     $('#twoNo', m).onclick = () => { Snd.click(); closeModal(); };

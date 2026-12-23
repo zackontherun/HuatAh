@@ -200,6 +200,16 @@ test('1.8 danger lights, deal warning, half-price bail, and no banner over a she
     game.next();
     assert.match(get('.dealNote.bad').textContent, /Ah Beng completes BTO North East/);
     assert.strictEqual(get('#banner').className, '', 'the banner makes way for the sheet');
+    // 2.2: ask the bot for more, once; the sheet comes back with its answer and no more asks
+    const asks = doc.querySelectorAll('#modal [data-x]');
+    assert.strictEqual(asks.length, 3);
+    const before = s.proposal.cashGive;
+    doc.querySelector('#modal [data-x="500"]').click();
+    for (let t = 0; t < 60 && !(doc.querySelector('#modal.show #y')); t++) await sleep(20);
+    assert.ok(game.S.proposal && game.S.proposal.countered, 'still a deal on the table');
+    assert.ok(game.S.proposal.cashGive >= before && game.S.proposal.cashGive <= before + 500);
+    assert.strictEqual(doc.querySelectorAll('#modal [data-x]').length, 0, 'one try only');
+    assert.match(get('#modal .reply').textContent, /more|best price/);
     get('#n').click(); await sleep(20);
     // Soft-Boiled pays half to leave Tekong
     s.turn = 0; s.phase = 'roll'; s.again = false; s.players[0].token = 9; s.players[0].jail = true; s.players[0].pos = 13; s.players[0].cash = 300;

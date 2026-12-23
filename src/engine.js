@@ -380,7 +380,7 @@ var Huat = (() => {
     return ev;
   }
   // ---------- COE bidding war: everyone bids in secret, highest pays and wins 3 "pick 1 of 2" rolls ----------
-  const COE_EVERY = 4, COE_MAX = 3000, COE_STEP = 100, COE_PRIZE = 3;
+  const COE_EVERY = 4, COE_MAX = 3000, COE_STEP = 100, COE_PRIZE = 2;
   function coeBidder(s) { return s.phase === 'coe' && s.coe ? s.coe.order[s.coe.at] : -1; }
   function startCoe(s, ev) {
     const order = s.players.filter((o) => !o.out).map((o) => o.id);
@@ -586,7 +586,8 @@ var Huat = (() => {
     return [];
   }
 
-  // ---------- Pick 1 of 2 rolls (once per lap) ----------
+  // ---------- Pick 1 of 2 rolls (one at the start, then every second lap) ----------
+  const PICK_LAPS = 2;
   function rollTwo(s) {
     const ev = [];
     const p = s.turn, pl = cur(s);
@@ -899,7 +900,9 @@ var Huat = (() => {
       if (ten > 0) { addCash(s, p, ten, 'Tenants', ev); stat(s, p).tenants = (stat(s, p).tenants || 0) + ten; ev.push({ t: 'tenants', p, amt: ten, text: 'Tenants pay ' + pl.name + ' ' + fmt(ten) + ' rent at Payday.' }); }
       if ((pl.sabs || []).length < SAB_MAX && (s.chaos || pw(s, p) === 'robo' || rng(s) < 0.5)) giveSab(s, p, ev); // Payday often comes with a sabotage card too
       giveItem(s, p, ev);
-      if (!pl.pick2) { pl.pick2 = true; ev.push({ t: 'log', text: say(pl.name, 'get') + ' a fresh Pick 1 of 2 rolls for this lap.' }); }
+      // A fresh Pick 1 of 2 every second lap: every lap let bots dodge owners' rents so often that big estates rarely paid.
+      pl.laps = (pl.laps || 0) + 1;
+      if (!pl.pick2 && pl.laps % PICK_LAPS === 0) { pl.pick2 = true; ev.push({ t: 'log', text: say(pl.name, 'get') + ' a fresh Pick 1 of 2 rolls.' }); }
     }
   }
   function sendTekong(s, p, ev) {
@@ -1688,7 +1691,7 @@ var Huat = (() => {
     SQ, N, GROUPS, NEWS_ROUNDS, tenants, stallChoice, GRAB, WAIT_PAY, coeBid, coeBidder, COE_MAX, COE_STEP, COE_PRIZE, COE_EVERY, POWERS, pw, priceFor, bailFor, aucBid, aucBidder, AUC_STEP, timeLeft, gamble, wild, SABS, SAB_MAX, giveSab, useSab, canSab, rollTwo, chooseRoll, destCost, destOf, haggle, withExtra, GROUP_SQ, MRT_COLORS, ANG, KOPI, NEWS, TEKONG, HAWKER, GOTEKONG, ANG_POOL, pickAng, ITEMS, useItem, giveItem, behind, finalRound, PAYDAY, START_CASH, BAIL, LEVEL_NAMES, MRT_RENT,
     SPIN_BETS, SPIN_PAYS, KOPI_ODDS, REELS, BIG_MAX, BIG_LIMIT, SPIN_MAX, POT_START, POT_CAP, POT_FEED, potShare, kindness, canSpin, spin, goBig, FOUR_PRICE, FOUR_EVERY, FOUR_SEED, fourPool, fourOff, fourLeft, canFour, buyFour,
     dangers, rentDue, rentPain, bestMoments, completesFor, finalLen, lastRound, ODDS, HUAT_MULT, luckOpen,
-    newGame, propose, answerProposal, counterProposal, COUNTER_ASKS, roll, buy, decline, endTurn, build, sell, mortgage, unmortgage, jailPay, jailCard, payDebt, giveUp, autoRaise,
+    PICK_LAPS, newGame, propose, answerProposal, counterProposal, COUNTER_ASKS, roll, buy, decline, endTurn, build, sell, mortgage, unmortgage, jailPay, jailCard, payDebt, giveUp, autoRaise,
     applyTrade, tradeValid, botJudge, botStep, rentFor, canBuild, canSell, canMortgage, canUnmortgage, mortValue, unmortCost,
     setPlan, buildSet, landingRent, deedRent, income, lease, say, netWorth, liquidValue, groupOwned, fmt, BUYABLE, alive, finish,
   };

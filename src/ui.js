@@ -304,7 +304,12 @@ const IC_SWAP = '<path d="M5 8h12l-3-3M19 16H7l3 3" stroke="#c8102e" stroke-widt
 const IC_SLOT = '<rect x="3" y="5" width="16" height="15" rx="3" fill="#d3122c"/><rect x="5" y="9" width="12" height="7" rx="1" fill="#fff"/><path d="M9 9v7M13 9v7" stroke="#d3122c"/><path d="M21 16V8" stroke="#8a5a00" stroke-width="2" stroke-linecap="round"/><circle cx="21" cy="6.5" r="2.2" fill="#ffc21a"/>';
 const MENU_IC = '<path d="M4 6h16M4 12h16M4 18h16" stroke="#7a0010" stroke-width="2.6" stroke-linecap="round"/>';
 let rsz = 0;
-addEventListener('resize', () => { clearTimeout(rsz); rsz = setTimeout(() => { if (S) buildBoard(); }, 120); });
+// Turning the phone: iOS sends resize before the new size and safe areas settle, and can leave the page
+// scrolled so taps land beside the buttons. Rebuild a few times as it settles, and scroll back to the top.
+const relayout = () => { clearTimeout(rsz); rsz = setTimeout(() => { try { scrollTo(0, 0); document.body.scrollTop = 0; } catch (e) { /* ignore */ } if (S) buildBoard(); }, 120); };
+addEventListener('resize', relayout);
+addEventListener('orientationchange', () => [200, 500, 1000].forEach((t) => setTimeout(relayout, t)));
+if (window.visualViewport) visualViewport.addEventListener('resize', relayout);
 
 function placeTok(k, hop = true) {
   const el = $('#t' + k); if (!el) return;
@@ -1887,7 +1892,7 @@ function dailyResult() {
 
 // Anonymous play counts (GoatCounter, no cookies, no names). Only on the GitHub site.
 const STATS_ON = /(^|\.)github\.io$/.test(location.hostname) && !/[?&]nostats=1/.test(location.search);
-const APP_VER = '2.2.0';
+const APP_VER = '2.2.1';
 if (STATS_ON) {
   const g = document.createElement('script');
   g.async = true; g.src = 'https://gc.zgo.at/count.js';
@@ -2100,7 +2105,7 @@ function twoInfo() {
   const p = S.players[S.turn], left = p.coe > 0 ? p.coe : 0;
   soft(true);
   openModal(`<div class="sheet choiceSheet twoInfo"><h2>Pick 1 of 2 rolls</h2><p>Roll the dice twice, see where each roll would land you, then choose the one you want. Handy for dodging big rent or landing on a place you want.</p>
-    <p class="hintc">${left ? 'You have ' + left + ' left from the COE bidding war.' : 'You get one each lap around the board.'} Using it now uses one up.</p>
+    <p class="hintc">${left ? 'You have ' + left + ' left from the COE bidding war.' : 'You get a fresh one every second lap around the board.'} Using it now uses one up.</p>
     <div class="row"><button class="go" id="twoGo">Roll twice now</button><button class="alt" id="twoNo">Not now</button></div></div>`, (m) => {
     $('#twoGo', m).onclick = () => { Snd.click(); closeModal(); act(H.rollTwo); };
     $('#twoNo', m).onclick = () => { Snd.click(); closeModal(); };
