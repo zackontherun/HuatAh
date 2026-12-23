@@ -1777,8 +1777,8 @@ var Huat = (() => {
       const o = s.own[q.i];
       if (o < 0) { s.phase = 'buy'; ev.push({ t: 'offer', p, i: q.i }); return; }
       if (o === p) return;
-      if (s.mort[q.i]) { ev.push({ t: 'log', text: q.name + ' is mortgaged. No rent.' }); return; }
-      if (s.cb === s.round) { ev.push({ t: 'log', text: 'Circuit breaker: no rent this round. Phew!' }); return; }
+      if (s.mort[q.i]) { ev.push({ t: 'log', text: q.name + ' is mortgaged. No rent.', noRent: q.i }); return; }
+      if (s.cb === s.round) { ev.push({ t: 'log', text: 'Circuit breaker: no rent this round. Phew!', noRent: q.i }); return; }
       if (s.players[o].rentOff >= s.round) { ev.push({ t: 'rentOff', p, to: o, i: q.i, text: possessive(s.players[o].name) + ' tenants complained to the MP. No rent here this round!' }); return; }
       const rent = rentDue(s, p, q.i, s.dice[0] + s.dice[1], mult);
       if (pl.item === 'shield' && rent > 0) {
@@ -3571,7 +3571,7 @@ async function play(ev) {
         await W(1900); break;
       }
       case 'card': Snd.card(); if (isHuman(e.p)) tip('card', 'Ang Bao cards are mostly good luck. Kopi Talk can go either way.'); feed((e.deck === 'ang' ? 'Ang Bao: ' : 'Kopi Talk: ') + e.text, e.p); await showCard(e); break;
-      case 'rent': lastRent = e; if (e.pain || (STAGE && STAGE.risk.hit)) await bigRent(e); if (isHuman(e.p)) tip('rent', 'Someone owns this place, so you pay them rent. Buy your own places to collect rent too.'); else if (isHuman(e.to)) tip('collect', 'Ka-ching! Others pay you whenever they land on your places.'); if (!isHuman(e.to)) botSay(e.to, 'gotRent'); else botSay(e.p, 'paidRent'); feed('Paid ' + fmt(e.amt) + ' rent to ' + S.players[e.to].name + ' at ' + H.SQ[e.i].name, e.p); face(e.p, e.amt >= 1500 ? '😭' : '😬'); face(e.to, '🤑'); msg(H.say(S.players[e.p].name, 'pay') + ' ' + fmt(e.amt) + ' rent to ' + S.players[e.to].name); pulse(e.i); floatAt(e.i, 'Rent ' + fmt(e.amt), '#c8102e'); { const c = $('#c' + e.i); if (c && c.classList.contains('boss')) { const r = c.getBoundingClientRect(); FX.burst(r.left + r.width / 2, r.top + r.height / 2, 26, 'coin'); Snd.coins(); } } break;
+      case 'rent': lastRent = e; if (e.pain || (STAGE && STAGE.risk.hit)) await bigRent(e); if (isHuman(e.p)) tip('rent', 'Someone owns this place, so you pay them rent. Buy your own places to collect rent too.'); else if (isHuman(e.to)) tip('collect', 'Ka-ching! Others pay you whenever they land on your places.'); if (!isHuman(e.to)) botSay(e.to, 'gotRent'); else botSay(e.p, 'paidRent'); feed('Paid ' + fmt(e.amt) + ' rent to ' + S.players[e.to].name + ' at ' + H.SQ[e.i].name, e.p); face(e.p, e.amt >= 1500 ? '😭' : '😬'); face(e.to, '🤑'); msg(H.say(S.players[e.p].name, 'pay') + ' ' + fmt(e.amt) + ' rent to ' + S.players[e.to].name); pulse(e.i); floatAt(e.i, 'Rent ' + fmt(e.amt), '#c8102e'); { const c = $('#c' + e.i); if (c && c.classList.contains('boss')) { const r = c.getBoundingClientRect(); FX.burst(r.left + r.width / 2, r.top + r.height / 2, 26, 'coin'); Snd.coins(); } } if (isHuman(e.p) || isHuman(e.to)) await W(1100); break;
       case 'bought': {
         const q = H.SQ[e.i];
         feed('Bought ' + q.name + ' for ' + fmt(q.price), e.p); Snd.stamp(); renderCells(); pulse(e.i); stampAt(e.i, 'SOLD', S.players[e.p].color); msg(S.players[e.p].name + ' bought ' + q.name + '!'); botSay(e.p, 'buy'); face(e.p, '😎');
@@ -3601,7 +3601,7 @@ async function play(ev) {
         feed(line, e.o.from); renderCells(); [...e.o.give, ...e.o.get].forEach(pulse); msg(line + '.'); Snd.good(); await Wread(1100, 900); break;
       }
       case 'bankrupt': feed('Went bankrupt', e.p); botSay(e.p, 'broke', true); face(e.p, '💀'); S.players.forEach((o, j) => { if (j !== e.p && !o.out) face(j, '🤣'); }); renderPlayers(); placeAll(); renderCells(); break;
-      case 'log': msg(e.text); feed(e.text); await W(500); break;
+      case 'log': msg(e.text); feed(e.text); if (e.noRent != null) { pulse(e.noRent); floatAt(e.noRent, 'No rent', '#2f7de1'); await W(1100); } else await W(500); break;
       case 'auction': feed('Passed on ' + H.SQ[e.i].name + ', so it goes to auction', e.p); Snd.news(); hl(e.i); pulse(e.i); banner('Auction!', H.SQ[e.i].name + ' goes to the highest bidder', 'good'); tip('auction', 'Auction: everyone takes turns to raise the bid or drop out. Highest bid wins the place.'); await W(1100); break;
       case 'bid': aucShow(e); floatText(e.p, 'Bid ' + fmt(e.amt), '#b7791f'); Snd.coin(); feed('Bid ' + fmt(e.amt) + ' for ' + H.SQ[e.i].name, e.p); if (!isHuman(e.p) && Math.random() < 0.3) botSay(e.p, 'buy'); await W(isHuman(e.p) ? 250 : 520); break;
       case 'aucOut': aucShow(e); if (!e.broke) floatText(e.p, 'Out', '#7a6250'); feed((e.broke ? 'Not enough cash to bid' : 'Dropped out of the auction'), e.p); await W(e.broke ? 120 : 360); break;
