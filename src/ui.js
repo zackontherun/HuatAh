@@ -27,7 +27,7 @@ let fastNow = false;
 const W = (ms) => sleep(ms / (prefs.speed * (fastNow ? BOT_X : 1)));
 // Text people need to read stays up at least `min` real ms, even at 4x.
 const Wread = (ms, min) => sleep(Math.max(ms / (prefs.speed * (fastNow ? BOT_X : 1)), min));
-const SLOW_EV = new Set(['news', 'rumour', 'wild', 'gamble', 'gambleResult', 'set', 'finalRound', 'card', 'angpick', 'proposal', 'over', 'bankrupt', 'useItem', 'shield', 'auction', 'aucEnd', 'sab', 'sabGet', 'stall', 'choice', 'rentOff']);
+const SLOW_EV = new Set(['news', 'rumour', 'wild', 'gamble', 'gambleResult', 'set', 'finalRound', 'card', 'angpick', 'proposal', 'over', 'bankrupt', 'useItem', 'shield', 'auction', 'aucEnd', 'sab', 'sabGet', 'stall', 'choice', 'rentOff', 'fourDraw']);
 function routine(e) {
   if (!S || isHuman(S.turn) || SLOW_EV.has(e.t) || e.t === 'move' || (e.t === 'dice' && e.risk)) return false;
   if (e.t === 'rent' || e.t === 'cash' || e.t === 'banner') return !(isHuman(e.to) || isHuman(e.p)) && !(lastRent && (isHuman(lastRent.to) || lastRent.pain > 1));
@@ -141,6 +141,11 @@ const Snd = (() => {
         for (let r = 0; r < 4; r++) { clack(at + r * 0.018, 0.05 * (1 - r / 4), 0.85); }
       }
     },
+    // jackpot machine: lever, reel ticks, reel stop, and the big win
+    lever() { hiss({ d: 0.18, v: 0.2, f: 500, sweep: 1400, q: 1.5 }); thump(110, { at: 0.14, d: 0.12, v: 0.35 }); clack(0.16, 0.4, 0.8); },
+    reel() { bell(1250 + Math.random() * 200, { d: 0.035, v: 0.03, partials: [], rv: 0 }); },
+    reelStop(j = 0) { thump(150 + j * 25, { d: 0.1, v: 0.35 }); clack(0, 0.45, 0.9 + j * 0.1); },
+    jackpot() { for (let i = 0; i < 14; i++) bell([784, 988, 1175, 1568][i % 4], { at: i * 0.09, d: 0.3, v: 0.11, type: 'triangle', rv: 0.7 }); for (let i = 0; i < 12; i++) coinRing(0.3 + i * 0.12, 0.08); thump(60, { d: 0.8, v: 0.5 }); bell(1568, { at: 1.3, d: 1.6, v: 0.14, rv: 1 }); },
     // soft wooden tick for each step
     step(p = 1) { bell(880 * p, { d: 0.09, v: 0.07, partials: [[2.4, 0.2]], rv: 0.2 }); hiss({ d: 0.02, v: 0.06, f: 3500, q: 3, rv: 0 }); },
     // danger roll: a heartbeat, the hit, and the breath of relief
@@ -273,7 +278,7 @@ function buildBoard() {
   const mw = (C - 2) * cw - GAP, mh = (R - 2) * ch - GAP;
   const tight = L.land && (mh < 230 || mw < 620);
   const wideFeed = L.land && !tight && mw >= 620 && mh >= 300;
-  h += `<div id="mid" class="${L.land ? '' : 'port'}${tight ? ' tight' : ''}${wideFeed ? ' wide' : ''}" style="left:${cw + GAP / 2}px;top:${ch + GAP / 2}px;width:${mw}px;height:${mh}px"><div id="city"></div><div id="title">Huat Ah!</div>
+  h += `<div id="mid" class="${L.land ? '' : 'port'}${tight ? ' tight' : ''}${wideFeed ? ' wide' : ''}" style="left:${cw + GAP / 2}px;top:${ch + GAP / 2}px;width:${mw}px;height:${mh}px"><div id="city"></div><button id="potSign" aria-label="Jackpot and 4D"><small>Jackpot</small><b></b></button><div id="title">Huat Ah!</div>
     <div id="hudTop"><div id="players"></div><div id="tools"><span id="round"></span><button id="bSpeed" aria-label="Game speed">${prefs.speed}x</button><button id="bMenu" aria-label="Menu">${Art.svg(MENU_IC, '0 0 24 24')}</button></div></div>
     <div id="ticker"></div><div id="race"></div><div id="spot"></div>
     <div id="hudMain"><div id="dice"></div><div id="center"><div id="msg"><span class="who"></span><span class="tx"></span></div><div id="acts"></div></div></div>
@@ -289,6 +294,7 @@ function buildBoard() {
 const IC_DIE = '<rect x="3" y="3" width="18" height="18" rx="4" fill="#fff" stroke="#5a2a00" stroke-width="1.8"/><circle cx="8" cy="8" r="1.7" fill="#5a2a00"/><circle cx="12" cy="12" r="1.7" fill="#c8102e"/><circle cx="16" cy="16" r="1.7" fill="#5a2a00"/>';
 const IC_HOUSE = '<path d="M4 11l8-7 8 7v9H4z" fill="#c8102e"/><rect x="10" y="14" width="4" height="6" fill="#fff"/>';
 const IC_SWAP = '<path d="M5 8h12l-3-3M19 16H7l3 3" stroke="#c8102e" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>';
+const IC_SLOT = '<rect x="3" y="5" width="16" height="15" rx="3" fill="#d3122c"/><rect x="5" y="9" width="12" height="7" rx="1" fill="#fff"/><path d="M9 9v7M13 9v7" stroke="#d3122c"/><path d="M21 16V8" stroke="#8a5a00" stroke-width="2" stroke-linecap="round"/><circle cx="21" cy="6.5" r="2.2" fill="#ffc21a"/>';
 const MENU_IC = '<path d="M4 6h16M4 12h16M4 18h16" stroke="#7a0010" stroke-width="2.6" stroke-linecap="round"/>';
 let rsz = 0;
 addEventListener('resize', () => { clearTimeout(rsz); rsz = setTimeout(() => { if (S) buildBoard(); }, 120); });
@@ -571,7 +577,7 @@ function renderRace() {
   el.className = final ? 'final' : '';
   el.innerHTML = `<div class="rbar">${alive.map((x) => `<span style="flex:${x.v / tot};background:${x.p.color}" title="${esc(x.p.name)} ${fmt(x.v)}"></span>`).join('')}</div><span class="rtx">${gap < 50 ? 'Neck and neck!' : esc(lead) + ' by ' + fmt(gap)}${H.lastRound(S) ? ' \u00b7 final round' : left > 0 ? ' \u00b7 ' + left + ' to go' : ''}</span>`;
 }
-function renderAll() { renderRace(); renderCells(); renderPlayers(); setDice(S.dice, false); renderActs(); renderSpot(); renderFeed(); renderTicker(); }
+function renderAll() { renderPot(); renderRace(); renderCells(); renderPlayers(); setDice(S.dice, false); renderActs(); renderSpot(); renderFeed(); renderTicker(); }
 // isHuman means 'played on this phone'. Online, other people's seats count as remote.
 const isHuman = (k) => !!(S && k != null && S.players[k] && S.players[k].kind !== 'bot' && (!NET || NET.me === k));
 const isBot = (k) => !!(S && k != null && S.players[k] && S.players[k].kind === 'bot');
@@ -623,7 +629,7 @@ function renderActs() {
   if (S.phase === 'deal' && S.proposal && !isHuman(S.proposal.to)) { msg('Waiting for ' + S.players[S.proposal.to].name + ' to answer the deal...'); return; }
   if (!isHuman(S.turn)) { msg(isBot(S.turn) ? p.name + ' is thinking...' : 'Waiting for ' + p.name + '...'); return; }
   const b = (label, fn, cls = '', dis = false, key = '', icon = '') => { const x = document.createElement('button'); x.innerHTML = (icon ? Art.svg(icon, '0 0 24 24') : '') + '<span>' + esc(label) + '</span>'; x.className = cls; x.disabled = dis; if (key) x.dataset.k = key; x.onclick = () => { Snd.click(); fn(); }; a.appendChild(x); return x; };
-  const extras = () => { b('Property', manage, 'sm', false, 'prop', IC_HOUSE); b('Trade', trade, 'sm', false, 'trade', IC_SWAP); };
+  const extras = () => { b('Property', manage, 'sm', false, 'prop', IC_HOUSE); b('Trade', trade, 'sm', false, 'trade', IC_SWAP); if (S.luck) { const n = p.jail ? 0 : spinsOf(S.turn); b('Jackpot & 4D', luckSheet, 'sm luckB' + (n ? ' glow' : ''), false, 'luck', IC_SLOT); if (n) $('#acts .luckB').insertAdjacentHTML('beforeend', `<em>${n}</em>`); } };
   const sabBtn = (pl) => { const n = (pl.sabs || []).filter((x) => !H.SABS[x].passive).length; if (n) b('Sabotage (' + n + ')', sabSheet, 'sm sab', false, 'sab'); };
   if (S.phase === 'stall') {
     msg('MRT breakdown! Take a Grab or wait for the train?');
@@ -639,6 +645,7 @@ function renderActs() {
       if (p.free) b('Use letter', () => act(H.jailCard), 'sm', false, 'letter');
     } else {
       const risk = dangerNow();
+      if (S.luck && S.round <= 2 && !S.again) tip('luck', 'You have a jackpot spin. Tap Jackpot & 4D to try your luck. Every Payday gives you another.');
       msg(risk ? dangerMsg(risk) : S.again ? 'Doubles! Roll again.' : (humans() > 1 ? p.name + ', tap Roll' : 'Your turn, tap Roll'));
       b(S.again ? 'Roll again' : 'Roll', () => act(H.roll), 'big go' + (risk ? ' hot' : ''), false, 'roll', IC_DIE);
       if (p.item && p.item !== 'shield') b('Use ' + H.ITEMS[p.item].name, () => act(H.useItem), 'sm item', false, 'item');
@@ -675,6 +682,9 @@ function renderActs() {
   } else if (S.phase === 'pick') {
     msg('Makan break! Pick an ang bao.');
     b('Pick ang bao', pickSheet, 'big go', false, 'pick');
+  } else if (S.phase === 'big') {
+    b('Go big or go home?', bigSheet, 'big go', false, 'big');
+    msg('You won ' + fmt(S.big.win) + '. Go big or go home?');
   } else if (S.phase === 'gamble') {
     b('See the lobang', gambleSheet, 'big go', false, 'gamble');
   } else if (S.phase === 'debt') {
@@ -858,6 +868,13 @@ async function play(ev) {
       case 'newsEnd': renderTicker(); renderCells(); break;
       case 'rumour': Snd.news(); feed('Kopitiam rumour for next round: ' + e.head); renderTicker(); banner('Kopitiam rumour', 'Next round: ' + e.head, 'good'); tip('rumour', 'A rumour comes one round before the news, so you can plan. The news bar shows it.'); await W(2600); break;
       case 'wild': feed(e.head + ' ' + e.text, e.p); await showNews({ head: e.head, text: e.text, good: e.kind !== 'cb', wild: true }); if (e.i != null) { renderCells(); pulse(e.i); } if (e.kind === 'enbloc' || e.kind === 'inherit') { Snd.huat(); FX.burst(innerWidth / 2, innerHeight / 2, 60, 'coin'); if (e.p != null && !isHuman(e.p)) botSay(e.p, 'huat', true); } renderPlayers(); break;
+      case 'spin': await spinShow(e); break;
+      case 'bigFlip': await flipShow(e); break;
+      case 'bigHome': await homeShow(e); break;
+      case 'fourBuy': feed('Bought 4D: ' + e.num, e.p); if (!isHuman(e.p)) { floatText(e.p, '4D ' + e.num, '#1d4e9e'); await W(250); } break;
+      case 'fourDraw': await fourShow(e); break;
+      case 'pot': disp.pot = e.pot; renderPot(); feed(e.why + ' feeds the jackpot: ' + fmt(e.pot)); break;
+      case 'lateSpins': feed('Huat Hour: everyone gets a free jackpot spin. ' + S.players[e.last].name + ' gets 2.'); break;
       case 'gamble': feed('Lobang: ' + e.title, e.p); if (!isHuman(e.p)) await botGambleShow(e); break;
       case 'gambleResult': {
         const nm = S.players[e.p].name;
@@ -948,7 +965,7 @@ async function play(ev) {
     }
   }
 }
-function sync() { disp.cash = S.players.map((p) => p.cash); disp.pos = S.players.map((p) => p.pos); }
+function sync() { disp.cash = S.players.map((p) => p.cash); disp.pos = S.players.map((p) => p.pos); disp.pot = S.luck ? S.luck.pot : null; }
 
 const CMD_X = {
   rollAgain: (s) => [...H.endTurn(s), ...H.roll(s)],
@@ -992,6 +1009,8 @@ function next() {
   if (S.phase === 'buy') showBuy();
   else if (S.phase === 'pick') pickSheet();
   else if (S.phase === 'gamble') gambleSheet();
+  else if (S.phase === 'big') bigSheet();
+  else if (LUCK.after && (S.phase === 'roll' || S.phase === 'end')) luckSheet();
   else if (S.phase === 'choose') chooseSheet();
   else if (S.phase === 'debt') debtSheet();
   else if (S.phase === 'stall') stallSheet();
@@ -1391,7 +1410,7 @@ function trade() {
 }
 
 function fullRulesHTML() {
-  return `<ul class="rules"><li>Everyone starts with ${fmt(H.START_CASH)}. With the BTO Ballot on, everyone also gets 2 HDB homes in different estates, paid from that money. Roll two dice and move around the island.</li><li>Land on unowned property to buy it. Others pay you rent when they land on yours. If you pass, it goes to auction: everyone takes turns to raise the bid or drop out, and the top bid wins.</li><li>Every character has a small power, like collecting 10% more rent or buying 5% cheaper. You see it when you pick a character.</li><li>Chaos Mode: news every 2 rounds, wild events three times as often, and everyone starts with a sabotage card and gets one at every Payday.</li><li>Daily challenge: the same starting board for everyone today. Beat your best score.</li><li>Unowned squares show their price. Owned ones show a tag in the owner's colour with the rent you pay there.</li><li>Every 3 rounds a breaking news headline hits, with a kopitiam rumour one round before. It can pay or charge everyone, or double or halve rents for some areas for 3 rounds.</li><li>Kopi Talk sometimes brings a lobang: put money in for a chance at a big payout, or play safe. Your choice.</li><li>Once in a blue moon, something wild happens: an en bloc jackpot, Ah Gong's inheritance, a circuit breaker or a property bubble.</li><li>Danger rolls: when a big rent is within reach of your next roll, the board dims and the deadly squares turn red, with the odds of landing on one.</li><li>Own a whole colour set to double the rent and build storeys (up to 4, then a Tower). Build evenly.</li><li>Pass Payday to collect ${fmt(H.PAYDAY)} and a power-up, if you're not holding one: Grab Shortcut (+3 steps), Rent Shield (skip your next rent) or Taxman Visit (the richest other player pays you up to $1M). The further behind you are, the better your odds of the Taxman.</li><li>Hawker Centre: pick 1 of 3 ang baos.</li><li>Once every lap you can tap Pick 1 of 2 rolls: you roll twice and choose where to land.</li><li>Sabotage cards come from Payday, Kopi Talk and Ang Bao. Hold up to 2. Complain to MP stops a player's rent for a round, MRT Breakdown cancels their next roll, Report to IRAS taxes the richest player, Call Your Father pays you $1M, and Mother's Slipper blocks the next sabotage played on you.</li><li>MRT lines pay more the more lines you own. Senoko and Marina Barrage charge by the dice roll.</li><li>Kena ICT sends you to Tekong. Roll doubles, pay ${fmt(H.BAIL)} or use an exemption letter to book out. Three doubles in a row also sends you there.</li><li>Short of cash? Sell storeys or mortgage property. Can't pay at all? Bankrupt, GG.</li><li>Trade anytime on your turn. If a bot names a price, you can pay it, offer less, or walk away. Bots may offer you deals too.</li><li>With a round limit, the last 3 rounds are Huat Hour: night falls and landing rent is doubled. The richest player (cash plus property) wins when time is up.</li><li>The GitHub version counts how many games are played, with no names and no cookies.</li></ul>`;
+  return `<ul class="rules"><li>Everyone starts with ${fmt(H.START_CASH)}. With the BTO Ballot on, everyone also gets 2 HDB homes in different estates, paid from that money. Roll two dice and move around the island.</li><li>Land on unowned property to buy it. Others pay you rent when they land on yours. If you pass, it goes to auction: everyone takes turns to raise the bid or drop out, and the top bid wins.</li><li>Every character has a small power, like collecting 10% more rent or buying 5% cheaper. You see it when you pick a character.</li><li>Chaos Mode: news every 2 rounds, wild events three times as often, and everyone starts with a sabotage card and gets one at every Payday.</li><li>Daily challenge: the same starting board for everyone today. Beat your best score.</li><li>Unowned squares show their price. Owned ones show a tag in the owner's colour with the rent you pay there.</li><li>Every 3 rounds a breaking news headline hits, with a kopitiam rumour one round before. It can pay or charge everyone, or double or halve rents for some areas for 3 rounds.</li><li>Kopi Talk sometimes brings a lobang: put money in for a chance at a big payout, or play safe. Your choice.</li><li>Once in a blue moon, something wild happens: an en bloc jackpot, Ah Gong's inheritance, a circuit breaker or a property bubble.</li><li>Jackpot machine: you start with one spin and get another at every Payday. Bet ${H.SPIN_BETS.map(fmt).join(', ')}. Three durians pay 5x, three ang baos 3x, three oranges 2x. 8 8 8 wins the whole pot, and a bigger bet has a better chance. Half of every losing bet, plus GST and ERP, grows the pot. After a win, go home with it or go big: an even chance to double it, up to 3 times. Huat Hour gives everyone a free spin, and 2 to whoever is last.</li><li>4D: buy one ${fmt(H.FOUR_PRICE)} number per draw. Three winning numbers come out every ${H.FOUR_EVERY} rounds and once more when the game ends. 2 digits in the right place pay ${fmt(H.FOUR_PAYS[2])}, 3 pay ${fmt(H.FOUR_PAYS[3])}, all 4 pay ${fmt(H.FOUR_PAYS[4])}.</li><li>Danger rolls: when a big rent is within reach of your next roll, the board dims and the deadly squares turn red, with the odds of landing on one.</li><li>Own a whole colour set to double the rent and build storeys (up to 4, then a Tower). Build evenly.</li><li>Pass Payday to collect ${fmt(H.PAYDAY)} and a power-up, if you're not holding one: Grab Shortcut (+3 steps), Rent Shield (skip your next rent) or Taxman Visit (the richest other player pays you up to $1M). The further behind you are, the better your odds of the Taxman.</li><li>Hawker Centre: pick 1 of 3 ang baos.</li><li>Once every lap you can tap Pick 1 of 2 rolls: you roll twice and choose where to land.</li><li>Sabotage cards come from Payday, Kopi Talk and Ang Bao. Hold up to 2. Complain to MP stops a player's rent for a round, MRT Breakdown cancels their next roll, Report to IRAS taxes the richest player, Call Your Father pays you $1M, and Mother's Slipper blocks the next sabotage played on you.</li><li>MRT lines pay more the more lines you own. Senoko and Marina Barrage charge by the dice roll.</li><li>Kena ICT sends you to Tekong. Roll doubles, pay ${fmt(H.BAIL)} or use an exemption letter to book out. Three doubles in a row also sends you there.</li><li>Short of cash? Sell storeys or mortgage property. Can't pay at all? Bankrupt, GG.</li><li>Trade anytime on your turn. If a bot names a price, you can pay it, offer less, or walk away. Bots may offer you deals too.</li><li>With a round limit, the last 3 rounds are Huat Hour: night falls and landing rent is doubled. The richest player (cash plus property) wins when time is up.</li><li>The GitHub version counts how many games are played, with no names and no cookies.</li></ul>`;
 }
 const HOWTO = [
   { ic: 'die', h: 'Roll and move', t: 'Tap Roll. Your piece walks around Singapore.' },
@@ -1485,6 +1504,9 @@ function roastAll(rank) {
   else give(w, 'Quiet Millionaire', 'Never showed off. Just counted the money.');
   const k1 = top('rentGot'); if (k1 >= 0 && g(k1, 'rentGot') > 1500) give(k1, 'Biggest Landlord', 'Collected ' + fmt(g(k1, 'rentGot')) + ' in rent. The tenants send their regards.');
   const k2 = top('rentPaid'); if (k2 >= 0 && g(k2, 'rentPaid') > 1500) give(k2, 'Kena Most Rent', 'Paid ' + fmt(g(k2, 'rentPaid')) + ' in rent. Generous to a fault.');
+  const net = S.players.map((p, k) => (p.out ? 0 : g(k, 'luckOut') - g(k, 'luckIn'))), lk = net.indexOf(Math.max(...net)), un = net.indexOf(Math.min(...net));
+  if (net[lk] >= 3000) give(lk, 'Lucky Star', 'Up ' + fmt(net[lk]) + ' from jackpot and 4D. Please touch my ticket.');
+  if (net[un] <= -2000) give(un, 'Jackpot Sponsor', 'Fed the machine ' + fmt(-net[un]) + '. Very generous.');
   const k3 = top('sabbed'); if (k3 >= 0 && g(k3, 'sabbed') >= 2) give(k3, 'Everyone\'s Target', 'Sabotaged ' + g(k3, 'sabbed') + ' times. Must be the face.');
   const k4 = top('sab'); if (k4 >= 0 && g(k4, 'sab') >= 2) give(k4, 'Chief Troublemaker', 'Played ' + g(k4, 'sab') + ' sabotage cards. The MP office knows them by name.');
   const k5 = top('coe'); if (k5 >= 0) give(k5, 'COE Warrior', 'Paid big for a COE. Worth it, trust me.');
@@ -1518,6 +1540,9 @@ function theMoment() {
     deal: () => ['WORST DEAL EVER', fmt(m.paid), nm(m.p) + ' traded ' + at + ' to ' + you(m.to) + (m.cash ? ' for ' + fmt(m.cash) : '') + ', then paid all this rent there.'],
     comeback: () => ['COMEBACK!', fmt(m.gap) + ' behind', nm(m.p) + ' came from dead last in round ' + m.round + ' to win it all.'],
     lobang: () => ['LOBANG HUAT!', fmt(m.amt), nm(m.p) + ' put in ' + fmt(m.cost) + ' and walked away with this.'],
+    jackpot: () => [m.pot ? 'JACKPOT!' : 'WENT BIG!', fmt(m.amt), nm(m.p) + (m.pot ? ' hit 8 8 8 and took the whole pot' : ' bet ' + fmt(m.bet) + ' at the jackpot machine') + (m.n ? (m.pot ? ', then' : ' and') + ' doubled it ' + (m.n === 1 ? 'once' : m.n === 2 ? 'twice' : '3 times') : '') + '.'],
+    gobig: () => ['SWAY!', fmt(m.amt), nm(m.p) + ' could have gone home with this. Went big and lost it all.'],
+    strike: () => ['STRIKE 4D!', fmt(m.amt), nm(m.p) + ' bought ' + m.num + ' and matched ' + (m.match === 4 ? 'all 4' : m.match) + ' digits.'],
     enbloc: () => ['EN BLOC!', fmt(m.amt), 'A developer bought ' + poss(m.p) + ' ' + at + ' home.'],
   }[m.kind];
   if (!x) return null;
@@ -1698,7 +1723,7 @@ function setup() {
     prefs.seats = seats; store.set(PREFS, prefs);
     startGame({
       players: [{ name: (me.name || '').trim() || 'You', kind: 'human', token: me.token, color: COLORS[0] }, { name: 'Ah Beng', kind: 'bot', token: toks[0], color: COLORS[1] }, { name: 'Auntie Mei', kind: 'bot', token: toks[1], color: COLORS[2] }, { name: 'Uncle Lim', kind: 'bot', token: toks[2], color: COLORS[3] }],
-      maxRounds: 15, botStyle: 'kiasu', ballot: true, auctions: true, powers: true, chaos: false, now: true, simple,
+      maxRounds: 15, botStyle: 'kiasu', ballot: true, auctions: true, powers: true, chaos: false, luck: true, now: true, simple,
     });
   }
   function drawHome() {
@@ -1742,7 +1767,7 @@ function setup() {
   function heroSVG() {
     const items = HERO.map(([slot, lvl, tier, k]) => ({ i: slot, slot, lvl, tier, own: COLORS[k], col: '#ffc21a', from: null }));
     const who = seats.filter((x) => x.kind !== 'off').map((x, k) => `<g transform="translate(${50 + k * 84} 128) scale(1.2)">${Art.TOKENS[x.token].g}</g>`).join('');
-    return `<svg viewBox="0 0 400 176" aria-hidden="true" style="background:linear-gradient(#171a4a,#4b2a6b 60%,#e07a5f)">${Art.city(400, 170, items, 'night').replace(/^<svg[^>]*>/, '<g>').replace(/<\/svg>$/, '</g>')}${who}</svg>`;
+    return `<svg viewBox="0 0 400 176" preserveAspectRatio="xMidYMax slice" aria-hidden="true" style="background:linear-gradient(#171a4a,#4b2a6b 60%,#e07a5f)">${Art.city(400, 170, items, 'night').replace(/^<svg[^>]*>/, '<g>').replace(/<\/svg>$/, '</g>')}${who}</svg>`;
   }
   function draw() {
     if (view === 'home') return drawHome();
@@ -1761,6 +1786,7 @@ function setup() {
     <label class="steady"><input type="checkbox" id="ballot" ${prefs.ballot ? 'checked' : ''}><span><b>BTO Ballot start</b><small>Everyone starts with 2 HDB homes, so deals start from round 1.</small></span></label>
     <label class="steady"><input type="checkbox" id="auctions" ${prefs.auctions ? 'checked' : ''}><span><b>Auctions</b><small>When someone passes on a place, everyone bids for it.</small></span></label>
     <label class="steady"><input type="checkbox" id="powers" ${prefs.powers ? 'checked' : ''}><span><b>Character powers</b><small>Each character has a small special power.</small></span></label>
+    <label class="steady"><input type="checkbox" id="luck" ${prefs.luck !== false ? 'checked' : ''}><span><b>Jackpot and 4D</b><small>A slot machine with a growing pot, and a 4D draw every ${H.FOUR_EVERY} rounds.</small></span></label>
     <label class="steady chaos"><input type="checkbox" id="chaos" ${prefs.chaos ? 'checked' : ''}><span><b>Chaos Mode</b><small>News every 2 rounds, more wild events, sabotage cards for everyone.</small></span></label>
     <div class="opt">Bots <select id="sty"><option value="kiasu"${prefs.style === 'kiasu' ? ' selected' : ''}>Kiasu (buy everything)</option><option value="chill"${prefs.style === 'chill' ? ' selected' : ''}>Chill (keep more cash)</option></select></div></details>
     <div class="row"><button class="big" id="go">${prefs.len == 10 ? 'Start quick game' : prefs.len == 0 ? 'Start, no limit' : prefs.len == 25 ? 'Start long game' : prefs.len == 15 ? 'Start standard game' : 'Start'}</button><button class="ghost" id="rules">How to play</button></div>
@@ -1775,6 +1801,7 @@ function setup() {
     const bal = $('#ballot', el);
     if (bal) bal.onchange = () => { prefs.ballot = bal.checked; };
     $('#auctions', el).onchange = (e) => { prefs.auctions = e.target.checked; };
+    $('#luck', el).onchange = (e) => { prefs.luck = e.target.checked; };
     $('#watchS', el).onchange = (e) => { prefs.watch = e.target.checked; store.set(PREFS, prefs); };
     const mo = $('details.more', el); if (mo) mo.ontoggle = () => { prefs.moreOpen = mo.open; };
     $('#powers', el).onchange = (e) => { prefs.powers = e.target.checked; draw(); };
@@ -1788,7 +1815,7 @@ function setup() {
       startGame({
         players: seats.map((s, k) => ({ ...s, color: COLORS[k] })).filter((s) => s.kind !== 'off').map((s, k) => ({ name: (s.name || '').trim() || 'Player ' + (k + 1), kind: s.kind, token: s.token, color: s.color })),
         maxRounds: prefs.len, steady: prefs.steady, botStyle: prefs.style, ballot: prefs.ballot,
-        auctions: prefs.auctions, powers: prefs.powers, chaos: prefs.chaos,
+        auctions: prefs.auctions, powers: prefs.powers, chaos: prefs.chaos, luck: prefs.luck !== false,
       });
     };
   }
@@ -1827,7 +1854,7 @@ function dailyResult() {
 
 // Anonymous play counts (GoatCounter, no cookies, no names). Only on the GitHub site.
 const STATS_ON = /(^|\.)github\.io$/.test(location.hostname) && !/[?&]nostats=1/.test(location.search);
-const APP_VER = '1.8.0';
+const APP_VER = '1.9.0';
 if (STATS_ON) {
   const g = document.createElement('script');
   g.async = true; g.src = 'https://gc.zgo.at/count.js';
@@ -1878,7 +1905,7 @@ function begin() {
   renderAll(); placeAll();
   if (S.ballot && !S.turns && !S.ballotShown) { S.ballotShown = true; save(); ballotSheet(begin); return; }
   if (!S.turns && S.phase === 'roll' && !S.dice[0]) msg(isHuman(S.turn) ? 'Tap Roll to start!' : S.players[S.turn].name + ' starts.');
-  if (!lastCfg) lastCfg = { players: S.players.map((p) => ({ name: p.name, kind: p.kind, token: p.token, color: p.color })), maxRounds: S.maxRounds, steady: S.steady, botStyle: S.botStyle, ballot: !!S.ballot, auctions: !!S.auctions, powers: !!S.powers, chaos: !!S.chaos, daily: S.daily || null };
+  if (!lastCfg) lastCfg = { players: S.players.map((p) => ({ name: p.name, kind: p.kind, token: p.token, color: p.color })), maxRounds: S.maxRounds, steady: S.steady, botStyle: S.botStyle, ballot: !!S.ballot, auctions: !!S.auctions, powers: !!S.powers, chaos: !!S.chaos, luck: !!S.luck, daily: S.daily || null };
   next();
 }
 
@@ -2069,13 +2096,221 @@ function sabSheet() {
   });
 }
 
+// ---------------- Try your luck: jackpot machine and 4D ----------------
+const LUCK = { after: null, bet: 0, open: false };
+const potSay = () => fmt(disp.pot != null ? disp.pot : S.luck.pot);
+const spinsOf = (p) => S.players[p].spins || 0;
+const cellsHTML = (list) => list.map((k) => `<i>${Art.luck(H.REELS[k])}</i>`).join('');
+const reelsHTML = (r) => `<div class="reels">${r.map((k) => `<div class="reel"><div class="strip">${cellsHTML([k])}</div></div>`).join('')}</div>`;
+const PAYS_HTML = () => `<div class="pays">${[0].concat(H.SPIN_PAYS.map((o) => o.sym)).map((k) => `<span>${Art.luck(H.REELS[k])}<b>${k ? H.SPIN_PAYS.find((o) => o.sym === k).x + 'x' : 'Pot'}</b></span>`).join('')}</div>`;
+const pct = (x) => (x * 100).toFixed(x * 100 % 1 ? 1 : 0) + '%';
+function renderPot() {
+  const el = $('#potSign'); if (!el) return;
+  const on = !!(S && S.luck && S.phase !== 'over');
+  el.style.display = on ? '' : 'none';
+  if (!on) return;
+  $('b', el).textContent = potSay();
+  el.classList.toggle('hot', disp.pot >= 10000);
+}
+document.addEventListener('click', (e) => {
+  if (!e.target.closest || !e.target.closest('#potSign') || !S || !S.luck) return;
+  Snd.click();
+  if (!busy && isHuman(S.turn) && (S.phase === 'roll' || S.phase === 'end')) luckSheet(); else msg('You can try your luck on your own turn.');
+});
+function fourWhen() { const n = H.fourLeft(S); return n > 0 ? 'Next draw in ' + n + (n === 1 ? ' round' : ' rounds') : 'Last draw: when the game ends'; }
+// The sheet with the machine and the 4D slip. `LUCK.after` carries the result of the last spin.
+function luckSheet() {
+  if (!S || !S.luck || busy || !isHuman(S.turn) || (S.phase !== 'roll' && S.phase !== 'end')) return;
+  const p = S.turn, pl = S.players[p], a = LUCK.after || {}, n = spinsOf(p), tix = S.luck.tix[p];
+  LUCK.after = null; $('#tip').classList.remove('show');
+  const can = H.SPIN_BETS.filter((b) => b <= pl.cash);
+  if (!can.includes(LUCK.bet)) LUCK.bet = can.includes(1000) ? 1000 : can[0] || H.SPIN_BETS[0];
+  const why = pl.jail ? 'No jackpot machine in Tekong.' : n <= 0 ? 'No spins left. Pass Payday to get one.' : pl.cash < H.SPIN_BETS[0] ? 'Not enough cash to spin.' : '';
+  soft(true);
+  openModal(`<div class="sheet luck"><div class="cab"><div class="cabT"><span>Jackpot</span><b class="led">${potSay()}</b></div>
+    ${reelsHTML(a.reels || [0, 0, 0])}
+    <p class="cabM${a.bad ? ' bad' : a.msg ? ' good' : ''}" aria-live="polite">${esc(a.msg || '8 8 8 wins the whole pot')}</p>
+    ${PAYS_HTML()}
+    <div class="bets" role="radiogroup" aria-label="Your bet">${H.SPIN_BETS.map((b) => `<button role="radio" data-bet="${b}" aria-checked="${b === LUCK.bet}"${b > pl.cash ? ' disabled' : ''}><b>${fmt(b)}</b><small>${pct(H.potOdds(b))} for 888</small></button>`).join('')}</div>
+    <button class="big spinB" id="spin"${why ? ' disabled' : ''}>${why ? 'Spin' : 'Spin' + (n > 1 ? ' (' + n + ' left)' : '')}</button>${why ? `<small class="whyNot">${why}</small>` : ''}</div>
+    <div class="four"><div class="fourH"><b>4D</b><span>${fourWhen()}</span></div>${tix != null
+    ? `<div class="slip"><span>Your number</span><b>${esc(tix)}</b></div><small>Good luck. Three winning numbers will come out.</small>`
+    : `<div class="fourIn"><input id="fnum" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" placeholder="0000" aria-label="Your 4D number" value="${esc(prefs.four || '')}"><button class="alt" id="qp">Quick pick</button><button class="big" id="b4"${pl.cash < H.FOUR_PRICE ? ' disabled' : ''}>Buy ${fmt(H.FOUR_PRICE)}</button></div>
+      <small id="f4m">Digits in the right place: 2 pay ${fmt(H.FOUR_PAYS[2])}, 3 pay ${fmt(H.FOUR_PAYS[3])}, all 4 pay ${fmt(H.FOUR_PAYS[4])}.</small>`}</div>
+    <div class="row luckEnd"><button class="alt" id="x">Back to the board</button></div></div>`, (m) => {
+    m.querySelectorAll('[data-bet]').forEach((b) => b.onclick = () => { LUCK.bet = +b.dataset.bet; Snd.click(); m.querySelectorAll('[data-bet]').forEach((o) => o.setAttribute('aria-checked', String(o === b))); });
+    $('#spin', m).onclick = () => { if (busy || !H.canSpin(S)) return; const box = $('.luck', m); box.classList.add('spinning'); box.querySelectorAll('button,input').forEach((q) => { q.disabled = true; }); act(H.spin, LUCK.bet); };
+    $('#x', m).onclick = () => { closeModal(); };
+    const f = $('#fnum', m); if (!f) return;
+    f.oninput = () => { f.value = f.value.replace(/\D/g, '').slice(0, 4); };
+    $('#qp', m).onclick = () => { Snd.click(); f.value = String(Math.floor(Math.random() * 10000)).padStart(4, '0'); };
+    $('#b4', m).onclick = () => {
+      const v = f.value.trim();
+      if (!/^\d{4}$/.test(v)) { $('#f4m', m).textContent = 'Type 4 digits, or tap Quick pick.'; f.focus(); return; }
+      prefs.four = v; store.set(PREFS, prefs); LUCK.after = {}; Snd.stamp(); act(H.buyFour, v);
+    };
+  });
+}
+// Runs the three reels to their stops. The last one takes its time when the first two match.
+async function runReels(box, reels, stops) {
+  const st = [...box.querySelectorAll('.strip')], sp = Math.max(1, prefs.speed);
+  const tense = reels[0] === reels[1];
+  if (!calm()) st.forEach((el, j) => {
+    const n = 12 + j * 8 + (tense && j === 2 ? 14 : 0), fill = Array.from({ length: n }, () => Math.floor(Math.random() * H.REELS.length));
+    el.innerHTML = cellsHTML([reels[j], ...fill]);
+    el.style.transition = 'none'; el.style.transform = `translateY(-${(n / (n + 1) * 100).toFixed(3)}%)`; void el.offsetHeight;
+    el.style.transition = `transform ${stops[j] / sp}ms cubic-bezier(.16,.55,.3,1)`; el.style.transform = 'translateY(0)';
+  });
+  let t = 0;
+  for (let j = 0; j < 3; j++) {
+    if (j === 2 && tense) { box.classList.add('tense'); const beats = Math.max(1, Math.round((stops[2] - t) / 420)); for (let b = 0; b < beats; b++) { Snd.heart(0.3 + b * 0.05); await sleep((stops[2] - t) / beats / sp); } }
+    else { const ticks = Math.max(1, Math.round((stops[j] - t) / 130)); for (let b = 0; b < ticks; b++) { Snd.reel(); await sleep((stops[j] - t) / ticks / sp); } }
+    t = stops[j];
+    if (calm() && st[j]) st[j].innerHTML = cellsHTML([reels[j]]);
+    if (st[j]) st[j].parentNode.classList.add('stop');
+    Snd.reelStop(j);
+  }
+  box.classList.remove('tense');
+}
+const SWAY = ['Sway! Try again next Payday.', 'Aiyo. The machine say thank you.', 'Money fly away already.', 'Never mind, act cool.'];
+async function spinShow(e) {
+  const who = S.players[e.p];
+  if (!isHuman(e.p)) return spinMini(e);
+  if (!$('.luck .cab', modal)) { soft(false); openModal(`<div class="sheet luck spinning"><div class="cab"><div class="cabT"><span>Jackpot</span><b class="led">${fmt(e.pot)}</b></div>${reelsHTML([0, 0, 0])}<p class="cabM" aria-live="polite"></p></div></div>`); }
+  const cab = $('.luck .cab', modal), say = (t, c) => { const q = $('.cabM', cab); if (q) { q.textContent = t; q.className = 'cabM ' + c; } };
+  say('Bet ' + fmt(e.bet) + '. Huat ah!', '');
+  Snd.lever();
+  await runReels(cab, e.reels, [900, 1450, e.reels[0] === e.reels[1] ? 3100 : 1950]);
+  disp.pot = e.potNow; renderPot();
+  const led = $('.led', cab);
+  if (e.jackpot) {
+    cab.classList.add('jack'); say('JACKPOT! ' + fmt(e.win), 'good');
+    Snd.jackpot(); buzz([80, 60, 80, 60, 300]); FX.fireworks(9); FX.burst(innerWidth / 2, innerHeight / 2, 90, 'coin'); shake();
+    feed('JACKPOT! 8 8 8 wins ' + fmt(e.win), e.p);
+    await Wread(2600, 1500);
+  } else if (e.win) {
+    cab.classList.add('hit'); say(H.SPIN_PAYS.find((o) => o.sym === e.reels[0]).x + 'x! You win ' + fmt(e.win), 'good');
+    Snd.huat(); FX.burst(innerWidth / 2, innerHeight * 0.4, 40, 'coin'); feed('Jackpot machine pays ' + fmt(e.win), e.p);
+    await Wread(1200, 700);
+  } else {
+    if (led) led.textContent = fmt(e.potNow);
+    const near = e.reels[0] === e.reels[1];
+    LUCK.after = { reels: e.reels, bad: true, msg: near ? 'So close! ' + fmt(e.bet) + ' gone.' : SWAY[(S.turns + e.bet / 500) % SWAY.length] };
+    say(LUCK.after.msg, 'bad'); Snd.pay(); face(e.p, '😭'); feed('Lost ' + fmt(e.bet) + ' at the jackpot machine', e.p);
+    await Wread(700, 450);
+  }
+  renderPlayers();
+}
+// Someone else at the machine: a small strip over the board, quick enough not to hold up the game.
+async function spinMini(e) {
+  const nm = S.players[e.p].name, quick = prefs.watch === false && !e.jackpot;
+  if (!quick) {
+    const m = miniBox(`<span class="tk">${Art.token(S.players[e.p].token)}</span>${reelsHTML([4, 1, 3])}<b class="mt">${fmt(e.bet)}</b>`);
+    await runReels(m, e.reels, e.jackpot ? [500, 900, 2400] : [260, 480, 760]);
+    const t = $('.mt', m); if (t) { t.textContent = e.win ? '+' + fmt(e.win) : 'Sway!'; t.className = 'mt ' + (e.win ? 'good' : 'bad'); }
+  }
+  disp.pot = e.potNow; renderPot();
+  feed(e.jackpot ? 'JACKPOT! 8 8 8 wins ' + fmt(e.win) : e.win ? 'Jackpot machine pays ' + fmt(e.win) : 'Lost ' + fmt(e.bet) + ' at the jackpot machine', e.p);
+  if (e.jackpot) { miniOff(); banner('JACKPOT!', nm + ' hits 8 8 8', 'huat', e.win); Snd.jackpot(); FX.fireworks(8); shake(); face(e.p, '🤑'); S.players.forEach((o, k) => { if (k !== e.p) face(k, '😱'); }); await Wread(2600, 1800); }
+  else { face(e.p, e.win ? '🤑' : '😭'); if (e.win) Snd.coins(); if (!quick) await W(620); }
+  miniOff();
+}
+function miniBox(html) {
+  miniOff();
+  const d = document.createElement('div'); d.id = 'mini'; d.innerHTML = html; d.setAttribute('aria-hidden', 'true');
+  const b = $('#mid').getBoundingClientRect(); d.style.left = b.left + b.width / 2 + 'px'; d.style.top = b.top + b.height * 0.5 + 'px';
+  document.body.appendChild(d); return d;
+}
+function miniOff() { const d = $('#mini'); if (d) d.remove(); }
+// Go big or go home
+const coinHTML = () => '<div class="flip" aria-hidden="true"><div class="flipIn"><span class="fH">HUAT</span><span class="fS">SWAY</span></div></div>';
+function bigSheet() {
+  if (!S || S.phase !== 'big' || !S.big || !isHuman(S.big.p) || busy) return;
+  const g = S.big;
+  soft(false); modalOpt({ need: 'Tap Go big or go home' });
+  openModal(`<div class="sheet luck bigS"><div class="cab hit"><div class="cabT"><span>${g.pot && !g.n ? 'Jackpot!' : g.n ? 'Doubled ' + (g.n === 1 ? 'once' : 'twice') + '!' : 'You win'}</span></div>
+    <div class="winAmt">${fmt(g.win)}</div>${coinHTML()}<h3>Go big or go home?</h3>
+    <div class="bigRow"><button id="home"><b>Go home</b><small>Keep ${fmt(g.win)}</small></button><button id="goBig"><b>Go big</b><small>50% chance of ${fmt(g.win * 2)}</small></button></div>
+    <small class="cabN">Lose the flip and you get nothing.${H.BIG_MAX - g.n > 1 ? ' You can double up to ' + (H.BIG_MAX - g.n) + ' more times.' : ' This is the last double.'}</small></div></div>`, (m) => {
+    const go = (yes) => { if (busy || S.phase !== 'big') return; m.querySelectorAll('button').forEach((b) => { b.disabled = true; }); Snd.click(); act(H.goBig, yes); };
+    $('#home', m).onclick = () => go(false); $('#goBig', m).onclick = () => go(true);
+  });
+}
+async function flipShow(e) {
+  const nm = S.players[e.p].name, mine = isHuman(e.p);
+  if (!mine) {
+    if (prefs.watch !== false) { const m = miniBox(`<span class="tk">${Art.token(S.players[e.p].token)}</span><b class="mt">Goes big...</b>`); await W(800); const t = $('.mt', m); if (t) { t.textContent = e.won ? 'HUAT! ' + fmt(e.win) : 'SWAY! Lost ' + fmt(e.win); t.className = 'mt ' + (e.won ? 'good' : 'bad'); } }
+    feed(e.won ? 'Went big and doubled to ' + fmt(e.win) : 'Went big and lost ' + fmt(e.win), e.p); face(e.p, e.won ? '🤑' : '😭');
+    if (e.won) Snd.good(); else Snd.pay();
+    if (!e.won && e.potNow != null) { disp.pot = e.potNow; renderPot(); }
+    await W(700); miniOff(); return;
+  }
+  const box = $('.bigS .cab', modal), fl = box && $('.flip', box);
+  if (fl) {
+    fl.classList.add('go', e.won ? 'won' : 'lost'); box.classList.add('tense');
+    const T = 2200 / Math.max(1, prefs.speed);
+    fl.style.setProperty('--t', T + 'ms');
+    for (let b = 0; b < 5; b++) { Snd.heart(0.3 + b * 0.06); await sleep(calm() ? T / 10 : T / 5); }
+    box.classList.remove('tense');
+  }
+  const amt = box && $('.winAmt', box);
+  if (e.won) {
+    if (amt) { amt.textContent = fmt(e.win); amt.classList.add('pop'); }
+    Snd.huat(); buzz([60, 40, 120]); FX.burst(innerWidth / 2, innerHeight * 0.4, 60, 'coin'); if (e.win >= 4000) { FX.fireworks(5); shake(); }
+    feed(H.say(nm, 'go', 'goes') + ' big: ' + fmt(e.win) + '!', e.p); await Wread(1300, 800);
+  } else {
+    if (amt) { amt.textContent = 'Sway!'; amt.classList.add('gone'); }
+    Snd.slam(); buzz(200); face(e.p, '😭'); if (e.potNow != null) { disp.pot = e.potNow; renderPot(); }
+    feed('Went big and lost ' + fmt(e.win), e.p); LUCK.after = { bad: true, msg: 'Should have gone home. ' + fmt(e.win) + ' gone.' };
+    await Wread(1700, 1000);
+  }
+}
+async function homeShow(e) {
+  if (!isHuman(e.p)) { feed('Took home ' + fmt(e.win) + ' from the jackpot machine', e.p); if (e.win >= 4000) { banner('Huat Ah!', S.players[e.p].name + ' takes home the winnings', 'huat', e.win); await Wread(1500, 1100); } return; }
+  feed('Took home ' + fmt(e.win) + ' from the jackpot machine', e.p);
+  closeModal();
+  banner('Huat Ah!', H.say(S.players[e.p].name, 'take') + ' home', 'huat', e.win); face(e.p, '🤑');
+  await Wread(1500, 1100);
+}
+// The 4D draw: three numbers roll out digit by digit, and your matching digits light up.
+async function fourShow(e) {
+  const mine = e.res.filter((r) => isHuman(r.p));
+  e.res.forEach((r) => feed(r.win ? '4D ' + r.num + ' wins ' + fmt(r.win) + '!' : '4D ' + r.num + ': no luck', r.p));
+  if (!mine.length) { e.res.filter((r) => r.win).forEach((r) => { floatText(r.p, '4D huat!', '#1f7a45'); face(r.p, '🤑'); }); await W(500); return; }
+  const box = (d) => [...d].map((c) => `<i>${c}</i>`).join('');
+  soft(false);
+  openModal(`<div class="sheet fourDraw"><h2>${e.last ? 'Last 4D draw' : '4D draw'}</h2><div class="prizes">${e.nums.map((n, k) => `<div class="prize"><small>${['1st', '2nd', '3rd'][k]}</small><span class="dg" data-k="${k}">${box('????')}</span></div>`).join('')}</div>
+    <div class="tix">${e.res.map((r) => `<div class="tk4${isHuman(r.p) ? ' me' : ''}" data-p="${r.p}"><span class="tk">${Art.token(S.players[r.p].token)}</span><span class="dg">${box(r.num)}</span><b class="res"></b></div>`).join('')}</div><div class="row"><button class="big" id="ok" style="visibility:hidden">OK</button></div></div>`);
+  const m = modal, sp = Math.max(1, prefs.speed);
+  for (let k = 0; k < 3; k++) {
+    const cells = [...m.querySelectorAll(`.prize .dg[data-k="${k}"] i`)];
+    for (let d = 0; d < 4; d++) {
+      const hit = mine.some((r) => r.num[d] === e.nums[k][d]);
+      if (cells[d]) { if (!calm()) { cells[d].classList.add('roll'); for (let q = 0; q < 4; q++) { cells[d].textContent = Math.floor(Math.random() * 10); await sleep(45 / sp); } cells[d].classList.remove('roll'); } cells[d].textContent = e.nums[k][d]; cells[d].classList.add('in'); if (hit) cells[d].classList.add('hit'); }
+      if (hit) Snd.good(); else Snd.reel();
+      await sleep((hit ? 260 : 90) / sp);
+    }
+    await sleep(260 / sp);
+  }
+  e.res.forEach((r) => {
+    const row = $(`.tk4[data-p="${r.p}"]`, m); if (!row) return;
+    [...row.querySelectorAll('.dg i')].forEach((c, d) => { if (r.match >= 2 && e.nums[r.k][d] === r.num[d]) c.classList.add('hit'); });
+    $('.res', row).textContent = r.win ? '+' + fmt(r.win) : 'No luck'; row.classList.toggle('won', !!r.win);
+  });
+  const best = mine.slice().sort((a, b) => b.win - a.win)[0];
+  if (best.win) { Snd[best.match >= 3 ? 'jackpot' : 'huat'](); FX.burst(innerWidth / 2, innerHeight / 2, 60, 'coin'); face(best.p, '🤑'); if (best.match >= 3) { FX.fireworks(9); shake(); buzz([80, 60, 300]); $('h2', m).textContent = 'STRIKE 4D!'; } }
+  else Snd.pay();
+  const ok = $('#ok', m); if (ok) ok.style.visibility = '';
+  await new Promise((res) => { let done = false; const fin = () => { if (done) return; done = true; if ($('.fourDraw', modal)) closeModal(); res(); }; if (ok) ok.onclick = fin; setTimeout(fin, best.win ? 6000 : 3000); });
+}
+
 // ---------------- Online play (room codes) ----------------
 // One phone hosts and runs the game. Friends join with a 4-letter code and send their taps
 // to the host; the host plays every move and sends the result to everyone.
 // Phones connect directly (WebRTC) using the free public PeerJS service to find each other.
 const ROOM_ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ';
 const MAX_SEATS = 4;
-const CMD_OK = new Set(['stallChoice', 'coeBid', 'roll', 'jailPay', 'jailCard', 'useItem', 'rollTwo', 'rollAgain', 'itemAgain', 'endTurn', 'buy', 'decline', 'pickAng', 'payDebt', 'giveUp', 'answerProposal', 'applyTrade', 'propose', 'gamble', 'aucBid', 'chooseRoll', 'useSab']);
+const CMD_OK = new Set(['stallChoice', 'coeBid', 'roll', 'jailPay', 'jailCard', 'useItem', 'rollTwo', 'rollAgain', 'itemAgain', 'endTurn', 'buy', 'decline', 'pickAng', 'payDebt', 'giveUp', 'answerProposal', 'applyTrade', 'propose', 'gamble', 'aucBid', 'chooseRoll', 'useSab', 'spin', 'goBig', 'buyFour']);
 function cmdName(fn) {
   for (const k in CMD_X) if (CMD_X[k] === fn) return k;
   for (const k in H) if (H[k] === fn) return k;
@@ -2508,7 +2743,7 @@ function hostStart() {
   }
   NET.guests.forEach((g, n) => { g.seat = n + 1; });
   NET.started = true; NET.me = 0; NET.pend = [];
-  const cfg = { players, maxRounds: prefs.len, steady: prefs.steady, botStyle: prefs.style, ballot: prefs.ballot, auctions: prefs.auctions, powers: prefs.powers, chaos: prefs.chaos };
+  const cfg = { players, maxRounds: prefs.len, steady: prefs.steady, botStyle: prefs.style, ballot: prefs.ballot, auctions: prefs.auctions, powers: prefs.powers, chaos: prefs.chaos, luck: prefs.luck !== false };
   closeModal(); clearTimeout(botTimer);
   lastCfg = cfg; FEED = []; TIPS_SEEN = new Set(); busy = false;
   S = H.newGame(cfg);
@@ -2557,6 +2792,7 @@ async function guestMsg(m) {
     S = m.S;
     try { await play(m.ev || []); } finally { stageOff(); busy = false; sync(); renderAll(); placeAll(); next(); }
   } else if (m.t === 'st' && S) {
+    if ($('.luck.spinning', modal)) closeModal(); // the host turned the spin down
     const was = busy; S = m.S; busy = false;
     sync(); renderAll(); placeAll();
     const f = NET.onState; NET.onState = null;

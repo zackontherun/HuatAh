@@ -14,7 +14,16 @@ Tick **Steady rent** in Custom Game for a 10- or 25-round game. Leave it off for
 
 Each round ends with a bank payment to every player for their unmortgaged homes. The payment is based on list price, rounded to the nearest $10k per home. A single property earns 1%, a complete set earns 2%, one to four storeys earn 3–6%, and a tower earns 8%. Buildings of three storeys or more charge about 35% less landing rent. News and Huat Hour (the last 3 rounds) affect landing rent only.
 
-## What's new in 1.8
+## What's new in 1.9
+
+- **Jackpot machine:** you start with one spin and get another at every Payday. Bet $500k, $1M or $2M. Three oranges pay 2x, three ang baos 3x, three durians 5x, and 8 8 8 wins the whole pot. Half of every losing bet, plus GST and ERP, grows the pot.
+- **Go big or go home:** after a win, keep the money or take an even chance to double it, up to 3 times.
+- **4D:** pick a number for $200k. Three winning numbers come out every 3 rounds and once more when the game ends. 2 digits in the right place pay $1M, 3 pay $5M, all 4 pay $20M.
+- **A new look from the first tap:** the night city shows on the home screen on every phone, and the board opens under a blue sky.
+- Turn jackpot and 4D off under More options in a custom game. Saved games from before 1.9 play on without them.
+- Online: everyone in a room needs version 1.9.0.
+
+### What's new in 1.8
 
 - **Danger rolls:** when a big rent is in reach, the squares that would hurt light up red and the game shows your odds. The board dims, the camera moves in and the last three steps slow down. A miss gets a HENG AH!, a hit gets a WALAO!
 - **A city that grows:** every home stands in the middle of the board in its owner's colour, and storeys rise as they are built. Night falls for Huat Hour.

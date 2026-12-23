@@ -72,6 +72,7 @@ for (const [w, h] of [[747, 253], [932, 430], [390, 844]]) {
     const S = win.__huat.S;
     console.log(w + 'x' + h, JSON.stringify(r), 'phase', S && S.phase, 'round', S && S.round);
     assert.strictEqual(S.phase, 'over', 'game finished');
+    for (let n = 0; n < 500 && !doc.querySelector('#modal.show #again'); n++) await sleep(4); // the last 4D draw plays first
     assert.ok(doc.querySelector('#modal.show #again'), 'game over sheet');
     assert.deepStrictEqual(errors, []);
     // layout: board fits viewport
@@ -228,4 +229,35 @@ test('1.8 Play now: 4 players, first game is simpler, and the results tell a mom
     assert.strictEqual(win.__huat.S.simple, false, 'the rematch has everything');
     assert.deepStrictEqual(errors, []);
   } finally { await win.happyDOM.close(); }
+});
+
+test('1.9 jackpot and 4D: spin, choose, and buy a number from the sheet', async () => {
+  const { win, doc, errors } = await boot(390, 664, { len: 10, tut: 1, done: 1, ballot: false });
+  const until = async (f, n = 1500) => { while (n-- > 0 && !f()) await sleep(4); return f(); };
+  doc.querySelector('#setup #back').click(); // boot() opens the custom form
+  doc.querySelector('#now').click();
+  const luck = () => doc.querySelector('#acts [data-k="luck"]');
+  assert.ok(await until(() => { const b = doc.querySelector('#modal.show button'); if (b && !luck()) b.click(); if (doc.querySelector('#modal.show')) win.document.querySelector('#modal').classList.remove('show'); return luck(); }), 'button shows on your turn');
+  assert.match(doc.querySelector('#potSign b').textContent, /^\$5M$/);
+  const S = () => win.__huat.S;
+  // a spin that wins
+  const H2 = win.__huat.H;
+  let k = 1; for (; ; k++) { const c = JSON.parse(JSON.stringify(S())); c.seed = k; if (H2.spin(c, 1000).find((e) => e.t === 'spin').win === 2000) break; }
+  S().seed = k;
+  luck().click();
+  assert.ok(doc.querySelector('.sheet.luck #spin'));
+  doc.querySelector('#spin').click();
+  assert.ok(await until(() => doc.querySelector('#home')), 'go big or go home shows');
+  const before = S().players[0].cash;
+  doc.querySelector('#home').click();
+  assert.ok(await until(() => !win.__huat.busy && S().phase === 'roll'));
+  assert.strictEqual(S().players[0].cash, before + 2000);
+  // a 4D ticket
+  luck().click();
+  const f = doc.querySelector('#fnum'); f.value = '8838'; doc.querySelector('#b4').click();
+  assert.ok(await until(() => doc.querySelector('.slip b')), 'ticket shows');
+  assert.strictEqual(doc.querySelector('.slip b').textContent, '8838');
+  assert.strictEqual(S().luck.tix[0], '8838');
+  assert.deepStrictEqual(errors, []);
+  await win.happyDOM.close();
 });

@@ -16,6 +16,14 @@ var Art = (() => {
     { name: 'Chope Tissue', vibe: 'cute', line: 'This square is taken.', color: '#cbd5df', g: `<circle cx="20" cy="20" r="19" fill="#ffd54a"/><rect x="8.5" y="13" width="23" height="18" rx="3.5" fill="#fff" stroke="#b7c3cf" stroke-width="1.2"/><path d="M14.5 15q5.5-9 11 0z" fill="#fff" stroke="#b7c3cf" stroke-width="1.2"/><ellipse cx="20" cy="15.5" rx="6" ry="1.4" fill="#e2e8ee"/><circle cx="16" cy="22" r="1.6" fill="#333"/><circle cx="24" cy="22" r="1.6" fill="#333"/><circle cx="13" cy="25" r="1.5" fill="#ff9fb0" opacity=".75"/><circle cx="27" cy="25" r="1.5" fill="#ff9fb0" opacity=".75"/><path d="M17.5 25.5q2.5 2 5 0" stroke="#333" stroke-width="1.4" fill="none" stroke-linecap="round"/>` },
   ];
   const token = (i) => svg(TOKENS[i].g);
+  // Reel symbols for the jackpot machine
+  const luck = (k) => svg({
+    eight: () => '<circle cx="20" cy="20" r="18" fill="#d3122c" stroke="#ffc21a" stroke-width="3"/><path d="M20 9a5.6 5.6 0 0 1 3.4 10A6.6 6.6 0 1 1 16.6 19 5.6 5.6 0 0 1 20 9zm0 3.6a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4zm0 8.2a3 3 0 1 0 0 6 3 3 0 0 0 0-6z" fill="#ffd54a" fill-rule="evenodd"/>',
+    durian: () => TOKENS[0].g,
+    angbao: () => ICON.ang(),
+    orange: () => '<circle cx="20" cy="23" r="13.5" fill="#f58a1f"/><circle cx="16" cy="19" r="4" fill="#ffb75e" opacity=".8"/><path d="M20 11q1-6 9-7-1 7-9 7z" fill="#3f9b46"/><path d="M20 12V8" stroke="#6b4423" stroke-width="2" stroke-linecap="round"/>',
+    kopi: () => ICON.kopi(),
+  }[k]());
 
   const hdb = (c) => `<rect x="9" y="8" width="22" height="26" rx="1" fill="${c}"/><rect x="9" y="8" width="22" height="4" fill="#00000022"/>${[13, 18, 23, 28].map((y) => [12, 18, 24].map((x) => `<rect x="${x}" y="${y}" width="4" height="3" fill="#fff9e8"/>`).join('')).join('')}<rect x="17" y="30" width="6" height="4" fill="#5b3b25"/>`;
   const condo = (c) => `<rect x="14" y="3" width="12" height="32" rx="1.5" fill="${c}"/><rect x="5" y="15" width="9" height="20" fill="${c}" opacity=".7"/><path d="M14 3l6-3 6 3" fill="${c}"/>${[7, 11, 15, 19, 23, 27].map((y) => `<rect x="16" y="${y}" width="8" height="2.2" fill="#dff4ff"/>`).join('')}${[18, 23, 28].map((y) => `<rect x="7" y="${y}" width="5" height="2" fill="#dff4ff"/>`).join('')}`;
@@ -51,12 +59,12 @@ var Art = (() => {
   // middle of the board shows who is winning. Plain fills only, so the same drawing works inside the share picture.
   // items: [{ i, slot (0 to 21), lvl (0 to 5), tier, own (owner colour), col (district colour), from (old height level, -1 = new) }]
   const SKIES = {
-    day: { sil: '#e6dac3', sil2: '#ece2ce', water: '#cfdfdc', ripple: '#ffffff', ground: '#d8c9ac', win: '#ffffff', winOff: '#ffffff', off: 0.35, edge: '#ffffff' },
+    day: { sil: '#7fb4cf', sil2: '#a3cbdd', water: '#4fb6d6', ripple: '#ffffff', ground: '#7dbb6a', win: '#ffffff', winOff: '#ffffff', off: 0.35, edge: '#ffffff' },
     gold: { sil: '#e2b98a', sil2: '#ebc79c', water: '#e9b48a', ripple: '#fff3d6', ground: '#b98a5c', win: '#fff0c2', winOff: '#ffffff', off: 0.3, edge: '#fff3d6' },
     night: { sil: '#2b3163', sil2: '#3a3a73', water: '#1d2350', ripple: '#ffcf70', ground: '#141838', win: '#ffe27a', winOff: '#8f9be0', off: 0.35, edge: '#aab6ff' },
   };
   const hash = (n) => { let t = (n + 1) * 2654435761 >>> 0; t ^= t >>> 15; return (Math.imul(t, 2246822519) >>> 0) / 4294967296; };
-  const cityHeight = (lvl, h) => h * [0.1, 0.21, 0.33, 0.46, 0.6, 0.76][lvl];
+  const cityHeight = (lvl, h) => h * [0.15, 0.25, 0.36, 0.48, 0.61, 0.76][lvl];
   function cityBuilding(b, w, h, sky) {
     const c = SKIES[sky], gap = w / 22;
     const bw = Math.max(11, Math.min(42, gap * 1.28)) * (b.tier === 'hdb' ? 1.08 : b.tier === 'gcb' ? 1.02 : 0.86);
@@ -97,9 +105,11 @@ var Art = (() => {
     const esp = `<path d="M-44 0Q-40-30-16-30Q4-30 8 0z" fill="${c.sil2}"/><path d="M2 0Q8-34 32-34Q54-34 58 0z" fill="${c.sil2}"/><path d="M-38-14l6-6 6 6 6-6 6 6 6-6 6 6M12-16l6-6 6 6 6-6 6 6 6-6 6 6" stroke="${c.sil}" stroke-width="2" fill="none"/>`;
     const mbs = `<path d="M-50 0L-43-72h15L-24 0zM-14 0L-10-72H6L12 0zM22 0L26-72h15L50 0z" fill="${c.sil}"/><path d="M-60-72Q-4-92 66-80Q70-74 58-70H-50Q-58-70-60-72z" fill="${c.sil}"/>`;
     const tree = `<path d="M-3 0L-4-40Q-8-52-20-60Q0-54 20-60Q8-52 4-40L3 0z" fill="${c.sil2}"/><path d="M-22-60Q0-50 22-60" stroke="${c.sil}" stroke-width="3" fill="none"/>`;
-    return narrow
+    const puff = (x, y, k) => `<g transform="translate(${(w * x).toFixed(1)} ${(h * y).toFixed(1)}) scale(${(u * k).toFixed(3)})" fill="#fff" opacity=".85"><circle cx="0" cy="0" r="9"/><circle cx="12" cy="-5" r="12"/><circle cx="26" cy="0" r="9"/><rect x="-9" y="0" width="44" height="9" rx="4.5"/></g>`;
+    const air = sky === 'day' ? puff(0.3, 0.2, 0.9) + puff(0.8, 0.12, 0.7) + (narrow ? '' : puff(0.55, 0.1, 0.8)) : '';
+    return air + (narrow
       ? at(0.17, 1, flyer) + at(0.6, 1.05, mbs) + at(0.93, 1, tree)
-      : at(0.1, 1.15, flyer) + at(0.3, 0.95, esp) + at(0.58, 1.3, mbs) + at(0.83, 1.2, tree) + at(0.88, 0.95, tree) + at(0.94, 1.1, tree);
+      : at(0.1, 1.15, flyer) + at(0.3, 0.95, esp) + at(0.58, 1.3, mbs) + at(0.83, 1.2, tree) + at(0.88, 0.95, tree) + at(0.94, 1.1, tree));
   }
   function city(w, h, items, sky = 'day') {
     const c = SKIES[sky], g = h * 0.075;
@@ -122,5 +132,5 @@ var Art = (() => {
       ${top ? '<path d="M11 4V0l5 2 3-2 3 2 5-2v4z" fill="#ffb900"/>' : ''}
       <path d="M4 35H36" stroke="#374761" stroke-width="2" stroke-linecap="round"/>`);
   }
-  return { TOKENS, building, token, sqIcon, city, SKIES, die, ICON, svg };
+  return { TOKENS, building, token, sqIcon, luck, city, SKIES, die, ICON, svg };
 })();

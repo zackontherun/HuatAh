@@ -222,13 +222,14 @@ var Huat = (() => {
       seed: (seed == null ? (Date.now() ^ (Math.random() * 1e9)) : seed) | 0,
       players: cfg.players.map((p, i) => ({
         id: i, name: p.name, kind: p.kind, token: p.token, color: p.color,
-        cash: START_CASH, pos: 0, jail: false, jailTurns: 0, free: 0, out: false, doubles: 0, sabs: [], pick2: true,
+        cash: START_CASH, pos: 0, jail: false, jailTurns: 0, free: 0, out: false, doubles: 0, sabs: [], pick2: true, spins: 1,
       })),
       own: Array(N).fill(-1), lvl: Array(N).fill(0), mort: Array(N).fill(false),
       turn: 0, phase: 'roll', round: 1, maxRounds: cfg.maxRounds || 0, botStyle: cfg.botStyle || 'kiasu',
       decks: {}, dice: [0, 0], debt: null, winner: -1, again: false, lastCard: null, turns: 0,
       simple: !!cfg.simple, // first game: no COE, sabotage or rumours
       chaos: !!cfg.chaos, auctions: cfg.auctions !== false, powers: cfg.powers !== false, daily: cfg.daily || null,
+      luck: cfg.luck === false ? null : { pot: POT_START, tix: {}, last: null }, // jackpot pot and 4D tickets
     };
     s.decks.ang = freshDeck(s, 'ang');
     s.decks.kopi = freshDeck(s, 'kopi');
@@ -434,6 +435,123 @@ var Huat = (() => {
     }
     return [];
   }
+  // ---------- Try your luck: the jackpot machine and 4D ----------
+  // Everyone starts with one spin and earns another at every Payday. Half of every losing bet, plus GST and
+  // ERP, feeds one shared pot. The bigger the bet, the better the chance of 8-8-8, which wins the whole pot.
+  // The machine keeps about 6% while the pot is $7M and turns generous once the pot passes $10M.
+  const SPIN_BETS = [500, 1000, 2000], SPIN_MAX = 3, POT_START = 5000, BIG_MAX = 3;
+  const REELS = ['eight', 'durian', 'angbao', 'orange', 'kopi'];
+  const SPIN_PAYS = [{ sym: 1, x: 5, odds: 0.04 }, { sym: 2, x: 3, odds: 0.08 }, { sym: 3, x: 2, odds: 0.18 }];
+  const potOdds = (bet) => bet / 50000; // $2M bet: 4%
+  const canSpin = (s, p = s.turn) => !!s.luck && (s.phase === 'roll' || s.phase === 'end') && s.turn === p && !s.players[p].out && !s.players[p].jail && s.players[p].spins > 0 && s.players[p].cash >= SPIN_BETS[0];
+  function spin(s, bet) {
+    const ev = [], p = s.turn, pl = cur(s);
+    if (!canSpin(s) || !SPIN_BETS.includes(bet) || pl.cash < bet) return ev;
+    pl.spins--;
+    addCash(s, p, -bet, 'Jackpot machine', ev);
+    const st = stat(s, p); st.spins = (st.spins || 0) + 1; st.luckIn = (st.luckIn || 0) + bet;
+    let u = rng(s), sym = -1, win = 0;
+    const pot = s.luck.pot;
+    if (u < potOdds(bet)) { sym = 0; win = pot; } else {
+      u -= potOdds(bet);
+      for (const o of SPIN_PAYS) { if (u < o.odds) { sym = o.sym; win = bet * o.x; break; } u -= o.odds; }
+    }
+    let reels = [sym, sym, sym];
+    if (sym < 0) do { reels = [0, 1, 2].map(() => Math.floor(rng(s) * REELS.length)); } while (reels[0] === reels[1] && reels[1] === reels[2]);
+    if (sym === 0) s.luck.pot = POT_START; else if (sym < 0) s.luck.pot += bet / 2;
+    ev.push({ t: 'spin', p, bet, reels, win, jackpot: sym === 0, pot, potNow: s.luck.pot });
+    if (win) { s.big = { p, win, n: 0, bet, pot: sym === 0 ? pot : 0, back: s.phase, reels }; s.phase = 'big'; }
+    return ev;
+  }
+  // Go big (an even chance to double it, up to 3 times) or go home with the money.
+  function goBig(s, yes) {
+    const ev = [], g = s.big;
+    if (s.phase !== 'big' || !g) return ev;
+    const home = () => {
+      s.phase = g.back; s.big = null;
+      addCash(s, g.p, g.win, 'Jackpot machine', ev);
+      const st = stat(s, g.p); st.luckOut = (st.luckOut || 0) + g.win;
+      if (g.win >= 3000) remember(s, 'jackpot', g.win * (g.pot ? 1.6 : 1.1), { p: g.p, amt: g.win, bet: g.bet, n: g.n, pot: !!g.pot });
+      ev.push({ t: 'bigHome', p: g.p, win: g.win, n: g.n, pot: !!g.pot });
+    };
+    if (!yes) { home(); return ev; }
+    g.n++;
+    if (rng(s) < 0.5) {
+      g.win *= 2;
+      ev.push({ t: 'bigFlip', p: g.p, won: true, win: g.win, n: g.n });
+      if (g.n >= BIG_MAX) home();
+    } else {
+      s.luck.pot = g.pot ? g.pot : s.luck.pot + g.bet / 2; // a lost jackpot goes back in the pot
+      if (g.win >= 3000) remember(s, 'gobig', g.win * 1.1, { p: g.p, amt: g.win, bet: g.bet, n: g.n, pot: !!g.pot });
+      s.phase = g.back; s.big = null;
+      ev.push({ t: 'bigFlip', p: g.p, won: false, win: g.win, n: g.n, potNow: s.luck.pot });
+    }
+    return ev;
+  }
+  // 4D: one ticket each per draw. Three winning numbers come out every 3 rounds and once more at the very end.
+  // Digits count when they sit in the right place. Your best match over the three numbers pays.
+  const FOUR_PRICE = 200, FOUR_EVERY = 3, FOUR_PAYS = { 2: 1000, 3: 5000, 4: 20000 };
+  const fourLeft = (s) => { // rounds until the next draw, 0 = when the game ends this round
+    const r = s.round, next = r + FOUR_EVERY - ((r - 1) % FOUR_EVERY);
+    return s.maxRounds && next > s.maxRounds ? s.maxRounds - r : next - r;
+  };
+  const canFour = (s, p = s.turn) => !!s.luck && (s.phase === 'roll' || s.phase === 'end') && s.turn === p && !s.players[p].out && s.luck.tix[p] == null && s.players[p].cash >= FOUR_PRICE;
+  function buyFour(s, num) {
+    const ev = [], p = s.turn;
+    num = String(num);
+    if (!canFour(s) || !/^\d{4}$/.test(num)) return ev;
+    addCash(s, p, -FOUR_PRICE, '4D ticket', ev);
+    s.luck.tix[p] = num;
+    const st = stat(s, p); st.luckIn = (st.luckIn || 0) + FOUR_PRICE;
+    ev.push({ t: 'fourBuy', p, num });
+    return ev;
+  }
+  const digits = (s) => Array.from({ length: 4 }, () => Math.floor(rng(s) * 10)).join('');
+  const fourMatch = (a, b) => [0, 1, 2, 3].filter((k) => a[k] === b[k]).length;
+  function drawFour(s, ev, last) {
+    const L = s.luck;
+    if (!L) return;
+    const tix = Object.keys(L.tix).map(Number).filter((p) => !s.players[p].out);
+    if (tix.length) {
+      const nums = [digits(s), digits(s), digits(s)];
+      const res = tix.map((p) => {
+        const num = L.tix[p], m = nums.map((n) => fourMatch(num, n)), best = Math.max(...m);
+        return { p, num, k: m.indexOf(best), match: best, win: FOUR_PAYS[best] || 0 };
+      });
+      ev.push({ t: 'fourDraw', nums, res, last: !!last });
+      res.forEach((r) => {
+        if (!r.win) return;
+        addCash(s, r.p, r.win, '4D prize', ev);
+        const st = stat(s, r.p); st.luckOut = (st.luckOut || 0) + r.win;
+        if (r.match >= 3) remember(s, 'strike', r.win * 1.5, { p: r.p, amt: r.win, num: r.num, match: r.match });
+      });
+      L.last = nums;
+    }
+    L.tix = {};
+  }
+  // Huat Hour hands everyone a spin, and two to whoever is last, so nobody is out of it.
+  function lateSpins(s, ev) {
+    if (!s.luck) return;
+    const live = s.players.filter((o) => !o.out).map((o) => o.id);
+    const last = live.slice().sort((a, b) => netWorth(s, a) - netWorth(s, b))[0];
+    live.forEach((p) => { s.players[p].spins = Math.min(SPIN_MAX, (s.players[p].spins || 0) + (p === last ? 2 : 1)); });
+    ev.push({ t: 'lateSpins', last });
+  }
+  // Bots play too. Some characters are braver than others.
+  const nerve = (pl) => 0.25 + ((pl.token * 7) % 5) * 0.12;
+  function botLuck(s, p) {
+    const pl = s.players[p];
+    if (!s.luck || s.luckTurn === s.turns || pl.jail) return [];
+    s.luckTurn = s.turns;
+    const spare = pl.cash - reserve(s, p), hot = s.luck.pot >= 10000 ? 0.3 : 0;
+    if (canSpin(s) && rng(s) < nerve(pl) + hot) {
+      const bet = SPIN_BETS.filter((b) => b <= spare * 0.35 + (hot ? 500 : 0) && b <= pl.cash).pop();
+      if (bet) return spin(s, bet);
+    }
+    if (canFour(s) && spare > FOUR_PRICE && rng(s) < 0.55) return buyFour(s, digits(s));
+    return [];
+  }
+
   // ---------- Pick 1 of 2 rolls (once per lap) ----------
   function rollTwo(s) {
     const ev = [];
@@ -735,7 +853,9 @@ var Huat = (() => {
       const jackpot = to === 0 && !opts.direct;
       const amt = jackpot ? PAYDAY * 2 : PAYDAY;
       addCash(s, p, amt, 'Payday', ev);
-      ev.push({ t: 'banner', text: jackpot ? 'Double Payday!' : 'Payday!', sub: jackpot ? 'Landed right on it: +' + fmt(amt) : '+' + fmt(amt), kind: 'huat', payday: true, jackpot });
+      const spun = s.luck && (pl.spins || 0) < SPIN_MAX;
+      if (spun) pl.spins = (pl.spins || 0) + 1;
+      ev.push({ t: 'banner', text: jackpot ? 'Double Payday!' : 'Payday!', sub: (jackpot ? 'Landed right on it: +' + fmt(amt) : '+' + fmt(amt)) + (spun ? ' and a jackpot spin' : ''), kind: 'huat', payday: true, jackpot });
       if (pw(s, p) === 'boba') addCash(s, p, BOBA_BONUS, 'Full Hustle bonus', ev);
       const ten = tenants(s, p);
       if (ten > 0) { addCash(s, p, ten, 'Tenants', ev); stat(s, p).tenants = (stat(s, p).tenants || 0) + ten; ev.push({ t: 'tenants', p, amt: ten, text: 'Tenants pay ' + pl.name + ' ' + fmt(ten) + ' rent at Payday.' }); }
@@ -779,7 +899,11 @@ var Huat = (() => {
       if (ok && rent >= 1500) ev.push({ t: 'banner', text: 'Kena!', sub: 'Paid ' + fmt(rent) + ' to ' + s.players[o].name, kind: 'bad', shake: true });
       return;
     }
-    if (q.type === 'tax') { charge(s, p, q.amount, -1, q.name, ev); return; }
+    if (q.type === 'tax') {
+      charge(s, p, q.amount, -1, q.name, ev);
+      if (s.luck && !pl.out) { s.luck.pot += q.amount; ev.push({ t: 'pot', d: q.amount, pot: s.luck.pot, why: q.name }); }
+      return;
+    }
     if (q.type === 'gotekong') { sendTekong(s, p, ev); return; }
     if (q.type === 'ang' || q.type === 'kopi') { drawCard(s, q.type, ev); return; }
     if (q.type === 'hawker') {
@@ -1140,10 +1264,11 @@ var Huat = (() => {
     s.turn = n;
     s.turns++;
     s.phase = 'roll';
-    if (s.maxRounds && s.round > s.maxRounds) { finish(s, ev); return ev; }
+    if (s.maxRounds && s.round > s.maxRounds) { drawFour(s, ev, true); finish(s, ev); return ev; }
     if (n === firstAlive(s)) logWorth(s);
+    if (n === firstAlive(s) && s.luck && s.round > 1 && (s.round - 1) % FOUR_EVERY === 0 && s.luck.drawn !== s.round) { s.luck.drawn = s.round; drawFour(s, ev); }
     if (s.news && s.round >= s.news.until) { s.news = null; ev.push({ t: 'newsEnd' }); }
-    if (n === firstAlive(s) && finalRound(s) && !s.finalShown) { s.finalShown = true; ev.push({ t: 'finalRound', rounds: finalLen(s) }); }
+    if (n === firstAlive(s) && finalRound(s) && !s.finalShown) { s.finalShown = true; ev.push({ t: 'finalRound', rounds: finalLen(s) }); lateSpins(s, ev); }
     const every = s.chaos ? 2 : 3;
     if (n === firstAlive(s) && s.round > 1 && s.round % every === 0 && s.lastNewsRound !== s.round) { s.lastNewsRound = s.round; drawNews(s, ev); }
     else if (n === firstAlive(s) && s.round % every === every - 1 && (!s.maxRounds || s.round < s.maxRounds)) rumour(s, ev);
@@ -1398,6 +1523,7 @@ var Huat = (() => {
     if (s.phase === 'auction') return botAuction(s);
     if (s.phase === 'pick') return pickAng(s, Math.floor(rng(s) * 3));
     if (s.phase === 'choose') { const c = s.choice; return chooseRoll(s, destCost(s, p, c[1][0] + c[1][1]) < destCost(s, p, c[0][0] + c[0][1]) ? 1 : 0); }
+    if (s.phase === 'big') return goBig(s, !s.big.pot && s.big.n < 2 && rng(s) < nerve(pl) * 0.8);
     if (s.phase === 'gamble') return gamble(s, !!s.gamble && pl.cash - s.gamble.cost >= reserve(s, p) * (s.botStyle === 'chill' ? 1 : 0.5));
     if (s.phase === 'buy') {
       const i = pl.pos;
@@ -1406,6 +1532,7 @@ var Huat = (() => {
     if (s.phase === 'end') {
       const r = botRedeemOnce(s, p); if (r.length) return r;
       const b = botBuildOnce(s, p); if (b.length) return b;
+      const lk = s.again ? [] : botLuck(s, p); if (lk.length) return lk;
       return endTurn(s);
     }
     return [];
@@ -1497,6 +1624,7 @@ var Huat = (() => {
 
   return {
     SQ, N, GROUPS, NEWS_ROUNDS, tenants, stallChoice, GRAB, WAIT_PAY, coeBid, coeBidder, COE_MAX, COE_STEP, COE_PRIZE, COE_EVERY, POWERS, pw, priceFor, bailFor, aucBid, aucBidder, AUC_STEP, timeLeft, gamble, wild, SABS, SAB_MAX, giveSab, useSab, canSab, rollTwo, chooseRoll, destCost, destOf, haggle, withExtra, GROUP_SQ, MRT_COLORS, ANG, KOPI, NEWS, TEKONG, HAWKER, GOTEKONG, ANG_POOL, pickAng, ITEMS, useItem, giveItem, behind, finalRound, PAYDAY, START_CASH, BAIL, LEVEL_NAMES, MRT_RENT,
+    SPIN_BETS, SPIN_PAYS, REELS, BIG_MAX, SPIN_MAX, potOdds, canSpin, spin, goBig, FOUR_PRICE, FOUR_EVERY, FOUR_PAYS, fourLeft, canFour, buyFour, fourMatch,
     dangers, rentDue, rentPain, bestMoments, completesFor, finalLen, lastRound, ODDS,
     newGame, propose, answerProposal, roll, buy, decline, endTurn, build, sell, mortgage, unmortgage, jailPay, jailCard, payDebt, giveUp, autoRaise,
     applyTrade, tradeValid, botJudge, botStep, rentFor, canBuild, canSell, canMortgage, canUnmortgage, mortValue, unmortCost,
