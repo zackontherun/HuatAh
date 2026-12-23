@@ -119,7 +119,7 @@ test('Steady rent setup, offer preview, district build and final rent labels', a
     s.round = 10;
     game.renderAll();
     assert.match(get('#round').textContent, /Final/);
-    assert.match(get('#c9 .pr').textContent, /200k/);
+    assert.match(get('#c9 .pr').textContent, /150k/);
     get('[data-k="trade"]').click();
     get('[data-s="r"][data-i="9"]').click();
     for (const n of [1000,1000,500,100]) get('[data-c^="g"][data-amount="' + n + '"]').click();
@@ -237,9 +237,13 @@ test('2.0 jackpot and 4D: spin, choose, and buy a number from the sheet', async 
   doc.querySelector('#setup #back').click(); // boot() opens the custom form
   doc.querySelector('#now').click();
   const luck = () => doc.querySelector('#acts [data-k="luck"]');
-  assert.ok(await until(() => { const b = doc.querySelector('#modal.show button'); if (b && !luck()) b.click(); if (doc.querySelector('#modal.show')) win.document.querySelector('#modal').classList.remove('show'); return luck(); }), 'button shows on your turn');
-  assert.match(doc.querySelector('#potSign b').textContent, /^\$1\.5M$/);
+  const roll = () => doc.querySelector('#acts [data-k="roll"]');
+  assert.ok(await until(() => { const b = doc.querySelector('#modal.show button'); if (b && !roll()) b.click(); if (doc.querySelector('#modal.show')) win.document.querySelector('#modal').classList.remove('show'); return roll(); }), 'your turn starts');
   const S = () => win.__huat.S;
+  assert.strictEqual(luck(), null, 'the machine opens at your first Payday');
+  S().players[0].luckOn = true; win.__huat.renderAll();
+  assert.ok(luck(), 'button shows once open');
+  assert.match(doc.querySelector('#potSign b').textContent, /^\$1\.5M$/);
   // a spin that wins
   const H2 = win.__huat.H;
   S().luck.mark = H2.POT_CAP; let k = 1; for (; ; k++) { const c = JSON.parse(JSON.stringify(S())); c.seed = k; if (H2.spin(c, 400).find((e) => e.t === 'spin').win === 800) break; }

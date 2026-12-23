@@ -1046,7 +1046,7 @@ var Huat = (() => {
       seed: (seed == null ? (Date.now() ^ (Math.random() * 1e9)) : seed) | 0,
       players: cfg.players.map((p, i) => ({
         id: i, name: p.name, kind: p.kind, token: p.token, color: p.color,
-        cash: START_CASH, pos: 0, jail: false, jailTurns: 0, free: 0, out: false, doubles: 0, sabs: [], pick2: true, spins: 1,
+        cash: START_CASH, pos: 0, jail: false, jailTurns: 0, free: 0, out: false, doubles: 0, sabs: [], pick2: true, spins: 1, luckOn: false,
       })),
       own: Array(N).fill(-1), lvl: Array(N).fill(0), mort: Array(N).fill(false),
       turn: 0, phase: 'roll', round: 1, maxRounds: cfg.maxRounds || 0, botStyle: cfg.botStyle || 'kiasu',
@@ -1106,6 +1106,7 @@ var Huat = (() => {
   }
   // The final stretch: landing rent doubles for the last 3 rounds (only the last one in a very short game).
   const FINAL_ROUNDS = 3;
+  const HUAT_MULT = 1.5; // Huat Hour landing rent (was 2x: a $5M+ lead entering it was lost 17% of the time, now 11%)
   const finalLen = (s) => (s.maxRounds > FINAL_ROUNDS ? FINAL_ROUNDS : 1);
   const finalRound = (s) => !!s.maxRounds && s.maxRounds > 1 && s.round > s.maxRounds - finalLen(s) && s.round <= s.maxRounds;
   const lastRound = (s) => !!s.maxRounds && s.maxRounds > 1 && s.round === s.maxRounds;
@@ -1284,7 +1285,8 @@ var Huat = (() => {
   }
   const newMark = (s) => { const from = Math.max(s.luck.pot, POT_START); return from >= POT_CAP ? POT_CAP : r10(from + rng(s) * (POT_CAP - from)); };
   function feedPot(s, amt) { const L = s.luck; if (!L) return 0; const before = L.pot; L.pot = Math.min(POT_CAP, r10(L.pot + amt)); return L.pot - before; }
-  const canSpin = (s, p = s.turn) => !!s.luck && (s.phase === 'roll' || s.phase === 'end') && s.turn === p && !s.players[p].out && !s.players[p].jail && s.players[p].spins > 0 && s.players[p].cash >= SPIN_BETS[0];
+  const luckOpen = (s, p) => s.players[p].luckOn !== false; // opens at a player's first Payday
+  const canSpin = (s, p = s.turn) => !!s.luck && luckOpen(s, p) && (s.phase === 'roll' || s.phase === 'end') && s.turn === p && !s.players[p].out && !s.players[p].jail && s.players[p].spins > 0 && s.players[p].cash >= SPIN_BETS[0];
   function payLuck(s, g, ev) {
     addCash(s, g.p, g.win, 'Jackpot machine', ev);
     const st = stat(s, g.p); st.luckOut = (st.luckOut || 0) + g.win;
@@ -1345,7 +1347,7 @@ var Huat = (() => {
     return s.maxRounds && next > s.maxRounds ? s.maxRounds - r : next - r;
   };
   const fourPool = (s) => (s.luck ? (s.luck.pool == null ? FOUR_SEED : s.luck.pool) : 0);
-  const canFour = (s, p = s.turn) => !!s.luck && (s.phase === 'roll' || s.phase === 'end') && s.turn === p && !s.players[p].out && s.luck.tix[p] == null && s.players[p].cash >= FOUR_PRICE;
+  const canFour = (s, p = s.turn) => !!s.luck && luckOpen(s, p) && (s.phase === 'roll' || s.phase === 'end') && s.turn === p && !s.players[p].out && s.luck.tix[p] == null && s.players[p].cash >= FOUR_PRICE;
   function buyFour(s, num) {
     const ev = [], p = s.turn;
     num = String(num);
@@ -1389,7 +1391,7 @@ var Huat = (() => {
     if (!s.luck) return;
     const live = s.players.filter((o) => !o.out).map((o) => o.id);
     const last = live.slice().sort((a, b) => netWorth(s, a) - netWorth(s, b))[0];
-    live.forEach((p) => { s.players[p].spins = Math.min(SPIN_MAX, (s.players[p].spins || 0) + (p === last ? 2 : 1)); });
+    live.forEach((p) => { s.players[p].luckOn = true; s.players[p].spins = Math.min(SPIN_MAX, (s.players[p].spins || 0) + (p === last ? 2 : 1)); });
     ev.push({ t: 'lateSpins', last });
   }
   // Bots play too. Some characters are braver than others.
@@ -1552,7 +1554,8 @@ var Huat = (() => {
     return Math.round(base * rate * newsMult(s, q.group) / 10) * 10;
   }
   function landingRent(s, i, diceTotal, mult = 1) {
-    let r = rentFor(s, i, diceTotal, mult) * (finalRound(s) ? 2 : 1);
+    let r = rentFor(s, i, diceTotal, mult);
+    if (finalRound(s)) r = Math.round(r * HUAT_MULT / 10) * 10;
     const o = s.own[i], k = pw(s, o);
     if (k === 'durian') r = Math.round(r * 1.1 / 10) * 10;
     if (k === 'mrt' && SQ[i].type === 'mrt') r = Math.round(r * 1.5 / 10) * 10;
@@ -1709,8 +1712,11 @@ var Huat = (() => {
       const jackpot = to === 0 && !opts.direct;
       const amt = jackpot ? PAYDAY * 2 : PAYDAY;
       addCash(s, p, amt, 'Payday', ev);
+      const opened = s.luck && pl.luckOn === false;
+      if (opened) pl.luckOn = true;
       const spun = s.luck && (pl.spins || 0) < SPIN_MAX;
       if (spun) pl.spins = (pl.spins || 0) + 1;
+      if (opened) ev.push({ t: 'luckOpen', p });
       ev.push({ t: 'banner', text: jackpot ? 'Double Payday!' : 'Payday!', sub: (jackpot ? 'Landed right on it: +' + fmt(amt) : '+' + fmt(amt)) + (spun ? ' and a jackpot spin' : ''), kind: 'huat', payday: true, jackpot });
       if (pw(s, p) === 'boba') addCash(s, p, BOBA_BONUS, 'Full Hustle bonus', ev);
       const ten = tenants(s, p);
@@ -2481,7 +2487,7 @@ var Huat = (() => {
   return {
     SQ, N, GROUPS, NEWS_ROUNDS, tenants, stallChoice, GRAB, WAIT_PAY, coeBid, coeBidder, COE_MAX, COE_STEP, COE_PRIZE, COE_EVERY, POWERS, pw, priceFor, bailFor, aucBid, aucBidder, AUC_STEP, timeLeft, gamble, wild, SABS, SAB_MAX, giveSab, useSab, canSab, rollTwo, chooseRoll, destCost, destOf, haggle, withExtra, GROUP_SQ, MRT_COLORS, ANG, KOPI, NEWS, TEKONG, HAWKER, GOTEKONG, ANG_POOL, pickAng, ITEMS, useItem, giveItem, behind, finalRound, PAYDAY, START_CASH, BAIL, LEVEL_NAMES, MRT_RENT,
     SPIN_BETS, SPIN_PAYS, KOPI_ODDS, REELS, BIG_MAX, BIG_LIMIT, SPIN_MAX, POT_START, POT_CAP, POT_FEED, potShare, kindness, canSpin, spin, goBig, FOUR_PRICE, FOUR_EVERY, FOUR_SEED, fourPool, fourOff, fourLeft, canFour, buyFour,
-    dangers, rentDue, rentPain, bestMoments, completesFor, finalLen, lastRound, ODDS,
+    dangers, rentDue, rentPain, bestMoments, completesFor, finalLen, lastRound, ODDS, HUAT_MULT, luckOpen,
     newGame, propose, answerProposal, roll, buy, decline, endTurn, build, sell, mortgage, unmortgage, jailPay, jailCard, payDebt, giveUp, autoRaise,
     applyTrade, tradeValid, botJudge, botStep, rentFor, canBuild, canSell, canMortgage, canUnmortgage, mortValue, unmortCost,
     setPlan, buildSet, landingRent, deedRent, income, lease, say, netWorth, liquidValue, groupOwned, fmt, BUYABLE, alive, finish,
@@ -2638,7 +2644,8 @@ const store = {
 const esc = (t) => String(t).replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';');
 const fmt = n => n === 0 ? '$0' : H.fmt(n);
 const possessive = name => name === 'You' ? 'Your' : name + "'s";
-const finalFactor = () => H.finalRound(S) ? 2 : 1;
+const finalFactor = () => H.finalRound(S) ? H.HUAT_MULT : 1;
+const r10 = (x) => Math.round(x / 10) * 10;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let S = null;               // engine state
@@ -3168,7 +3175,7 @@ function renderPlayers() {
   round.textContent = H.lastRound(S) ? 'Final · 2× rent' : 'Round ' + (S.maxRounds ? Math.min(S.round, S.maxRounds) + '/' + S.maxRounds : S.round) + (final ? ' · 2×' : '');
   round.classList.toggle('final', final);
   const rk = ranks(), ORD = ['1st', '2nd', '3rd', '4th'];
-  el.innerHTML = S.players.map((p, k) => `<div class="pl${k === S.turn && S.phase !== 'over' ? ' on' : ''}${k === spotK ? ' pick' : ''}${p.out ? ' out' : ''}" id="pl${k}" style="--pc:${p.color}"><div class="tk">${Art.token(p.token)}${p.out ? '' : `<span class="rk r${rk[k]}">${ORD[rk[k]]}</span>`}</div><div><div class="nm">${esc(p.name)}${p.jail ? '<span class="tag jail">Tekong</span>' : ''}</div><div class="cash${!p.out && disp.cash[k] < 500 ? ' low' : ''}">${p.out ? 'Bankrupt' : 'Cash ' + fmt(disp.cash[k] ?? p.cash)}${p.out ? '' : `<span class="cnt">${Art.svg(IC_HOUSE, '0 0 24 24')}${S.own.filter((o) => o === k).length}</span>`}${p.item && !p.out ? `<span class="tag itm i-${p.item}">${ITEM_SHORT[p.item]}</span>` : ''}${!p.out && p.sabs && p.sabs.length ? `<span class="tag sabt" title="Sabotage cards">${p.sabs.length}✋</span>` : ''}${!p.out && p.rentOff >= S.round ? '<span class="tag off">No rent</span>' : ''}${!p.out && p.stall ? '<span class="tag off">MRT down</span>' : ''}</div></div></div>`).join('');
+  el.innerHTML = S.players.map((p, k) => `<div class="pl${k === S.turn && S.phase !== 'over' ? ' on' : ''}${k === spotK ? ' pick' : ''}${p.out ? ' out' : ''}" id="pl${k}" style="--pc:${p.color}"><div class="tk">${Art.token(p.token)}${p.out ? '' : `<span class="rk r${rk[k]}">${ORD[rk[k]]}</span>`}</div><div><div class="nm">${esc(p.name)}${p.jail ? '<span class="tag jail">Tekong</span>' : ''}</div><div class="cash${!p.out && disp.cash[k] < 500 ? ' low' : ''}">${p.out ? 'Bankrupt' : 'Worth ' + fmt(H.netWorth(S, k) - p.cash + (disp.cash[k] ?? p.cash)) + (!p.out && (disp.cash[k] ?? p.cash) < 1000 ? ' · cash ' + fmt(disp.cash[k] ?? p.cash) : '')}${p.out ? '' : `<span class="cnt">${Art.svg(IC_HOUSE, '0 0 24 24')}${S.own.filter((o) => o === k).length}</span>`}${p.item && !p.out ? `<span class="tag itm i-${p.item}">${ITEM_SHORT[p.item]}</span>` : ''}${!p.out && p.sabs && p.sabs.length ? `<span class="tag sabt" title="Sabotage cards">${p.sabs.length}✋</span>` : ''}${!p.out && p.rentOff >= S.round ? '<span class="tag off">No rent</span>' : ''}${!p.out && p.stall ? '<span class="tag off">MRT down</span>' : ''}</div></div></div>`).join('');
   const who = $('#msg .who');
   if (who && S.players[S.turn]) who.innerHTML = Art.token(S.players[S.turn].token);
   renderRace();
@@ -3257,7 +3264,7 @@ function renderActs() {
   if (S.phase === 'deal' && S.proposal && !isHuman(S.proposal.to)) { msg('Waiting for ' + S.players[S.proposal.to].name + ' to answer the deal...'); return; }
   if (!isHuman(S.turn)) { msg(isBot(S.turn) ? p.name + ' is thinking...' : 'Waiting for ' + p.name + '...'); return; }
   const b = (label, fn, cls = '', dis = false, key = '', icon = '') => { const x = document.createElement('button'); x.innerHTML = (icon ? Art.svg(icon, '0 0 24 24') : '') + '<span>' + esc(label) + '</span>'; x.className = cls; x.disabled = dis; if (key) x.dataset.k = key; x.onclick = () => { Snd.click(); fn(); }; a.appendChild(x); return x; };
-  const extras = () => { b('Property', manage, 'sm', false, 'prop', IC_HOUSE); b('Trade', trade, 'sm', false, 'trade', IC_SWAP); if (S.luck) { const n = p.jail ? 0 : spinsOf(S.turn); b('Jackpot & 4D', luckSheet, 'sm luckB' + (n ? ' glow' : ''), false, 'luck', IC_SLOT); if (n) $('#acts .luckB').insertAdjacentHTML('beforeend', `<em>${n}</em>`); } };
+  const extras = () => { b('Property', manage, 'sm', false, 'prop', IC_HOUSE); b('Trade', trade, 'sm', false, 'trade', IC_SWAP); if (S.luck && H.luckOpen(S, S.turn)) { const n = p.jail ? 0 : spinsOf(S.turn); b('Jackpot & 4D', luckSheet, 'sm luckB' + (n ? ' glow' : ''), false, 'luck', IC_SLOT); if (n) $('#acts .luckB').insertAdjacentHTML('beforeend', `<em>${n}</em>`); } };
   const sabBtn = (pl) => { const n = (pl.sabs || []).filter((x) => !H.SABS[x].passive).length; if (n) b('Sabotage (' + n + ')', sabSheet, 'sm sab', false, 'sab'); };
   if (S.phase === 'stall') {
     msg('MRT breakdown! Take a Grab or wait for the train?');
@@ -3273,7 +3280,6 @@ function renderActs() {
       if (p.free) b('Use letter', () => act(H.jailCard), 'sm', false, 'letter');
     } else {
       const risk = dangerNow();
-      if (S.luck && S.round <= 2 && !S.again) tip('luck', 'You have a jackpot spin. Tap Jackpot & 4D to try your luck. Every Payday gives you another.');
       msg(risk ? dangerMsg(risk) : S.again ? 'Doubles! Roll again.' : (humans() > 1 ? p.name + ', tap Roll' : 'Your turn, tap Roll'));
       b(S.again ? 'Roll again' : 'Roll', () => act(H.roll), 'big go' + (risk ? ' hot' : ''), false, 'roll', IC_DIE);
       if (p.item && p.item !== 'shield') b('Use ' + H.ITEMS[p.item].name, () => act(H.useItem), 'sm item', false, 'item');
@@ -3297,7 +3303,7 @@ function renderActs() {
     extras();
   } else if (S.phase === 'buy') {
     const q = H.SQ[p.pos], price = H.priceFor(S, S.turn, q.i), can = p.cash >= price;
-    const r0 = q.type === 'prop' ? H.deedRent(S, q.i, 0) * finalFactor() : q.type === 'mrt' ? H.MRT_RENT[1] * finalFactor() : 0;
+    const r0 = q.type === 'prop' ? r10(H.deedRent(S, q.i, 0) * finalFactor()) : q.type === 'mrt' ? r10(H.MRT_RENT[1] * finalFactor()) : 0;
     msg(can ? 'Buy ' + q.name + '? Others pay you ' + (r0 ? fmt(r0) + ' or more' : 'rent') + ' when they land here.' : 'Not enough cash for ' + q.name + '. Mortgage something, or tap Pass.');
     tip('buy', can ? 'Buy places you land on. Anyone who lands there later pays you rent.' : 'Short of cash? Tap Property to mortgage something, or just Pass.');
     b('Buy ' + fmt(price), () => act(H.buy), 'big go', !can, 'buy');
@@ -3324,7 +3330,9 @@ function renderActs() {
 function chipPos(k) {
   const el = $('#pl' + k);
   if (el) { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top }; }
-  const t = $('#t' + k).getBoundingClientRect(); return { x: t.left + t.width / 2, y: t.top };
+  const tk = $('#t' + k);
+  if (tk) { const t = tk.getBoundingClientRect(); return { x: t.left + t.width / 2, y: t.top }; }
+  return { x: innerWidth / 2, y: innerHeight / 2 }; // the board is gone (back at the home screen)
 }
 function floatText(k, text, color) {
   const { x, y } = chipPos(k);
@@ -3486,9 +3494,9 @@ async function play(ev) {
       }
       case 'finalRound': { // the last stretch: night falls and rent doubles
         const n = e.rounds || 1, last = n > 1 ? 'Last ' + n + ' rounds' : 'Last round';
-        feed('Huat Hour! ' + last + ', landing rent is doubled.');
+        feed('Huat Hour! ' + last + ', landing rent is 1.5x.');
         renderCells(); renderPlayers(); // night falls over the city
-        Snd.news(); banner('Huat Hour!', last + ': all landing rent is DOUBLED', 'huat'); shake();
+        Snd.news(); banner('Huat Hour!', last + ': all landing rent is 1.5x', 'huat'); shake();
         { const b = $('#mid').getBoundingClientRect(); FX.fireworks(6, { x: b.left, y: b.top, w: b.width, h: b.height }); }
         await W(2900);
         break;
@@ -3502,6 +3510,7 @@ async function play(ev) {
       case 'fourBuy': feed('Bought 4D: ' + e.num + (e.pool ? ' (pool ' + fmt(e.pool) + ')' : ''), e.p); if (!isHuman(e.p)) { floatText(e.p, '4D ' + e.num, '#1d4e9e'); await W(250); } break;
       case 'fourDraw': await fourShow(e); break;
       case 'pot': disp.pot = e.pot; renderPot(); feed(e.why + ' feeds the jackpot: ' + fmt(e.pot)); break;
+      case 'luckOpen': if (isHuman(e.p)) tip('luck', 'The jackpot machine and 4D pool are open. You have a spin to use: tap Jackpot & 4D. Every Payday gives you another.'); break;
       case 'lateSpins': feed('Huat Hour: everyone gets a free jackpot spin. ' + S.players[e.last].name + ' gets 2.'); break;
       case 'gamble': feed('Lobang: ' + e.title, e.p); if (!isHuman(e.p)) await botGambleShow(e); break;
       case 'gambleResult': {
@@ -3724,11 +3733,11 @@ function deedHTML(i) {
     head = `${esc(q.name)}<small>${esc(g.name)} &middot; storey ${fmt(q.houseCost)}</small>`;
     const labels = ['Rent', 'Full set', '1 storey', '2 storeys', '3 storeys', '4 storeys', 'Tower'];
     const curLvl = o >= 0 ? (S.lvl[i] ? S.lvl[i] + 1 : H.groupOwned(S, q.group, o) ? 1 : 0) : -1;
-    rows = q.rents.map((_, k) => `<tr class="${k === curLvl ? 'cur' : ''}"><td>${labels[k]}</td><td>${fmt(H.deedRent(S, i, k) * finalFactor())}</td></tr>`).join('');
+    rows = q.rents.map((_, k) => `<tr class="${k === curLvl ? 'cur' : ''}"><td>${labels[k]}</td><td>${fmt(r10(H.deedRent(S, i, k) * finalFactor()))}</td></tr>`).join('');
   } else if (q.type === 'mrt') {
     color = H.MRT_COLORS[q.line]; head = `${esc(q.name)}<small>MRT line</small>`;
     const n = o >= 0 ? H.SQ.filter((x) => x.type === 'mrt' && S.own[x.i] === o).length : 0;
-    rows = [1, 2, 3, 4].map((k) => `<tr class="${k === n ? 'cur' : ''}"><td>Own ${k} line${k > 1 ? 's' : ''}</td><td>${fmt(H.MRT_RENT[k] * finalFactor())}</td></tr>`).join('');
+    rows = [1, 2, 3, 4].map((k) => `<tr class="${k === n ? 'cur' : ''}"><td>Own ${k} line${k > 1 ? 's' : ''}</td><td>${fmt(r10(H.MRT_RENT[k] * finalFactor()))}</td></tr>`).join('');
   } else {
     color = q.kind === 'power' ? '#e0a800' : '#3aa7e0'; head = `${esc(q.name)}<small>Utility</small>`;
     rows = `<tr><td>Own 1</td><td>dice × ${fmt(40 * finalFactor())}</td></tr><tr><td>Own both</td><td>dice × ${fmt(100 * finalFactor())}</td></tr>`;
@@ -4038,7 +4047,7 @@ function trade() {
 }
 
 function fullRulesHTML() {
-  return `<ul class="rules"><li>Everyone starts with ${fmt(H.START_CASH)}. With the BTO Ballot on, everyone also gets 2 HDB homes in different estates, paid from that money. Roll two dice and move around the island.</li><li>Land on unowned property to buy it. Others pay you rent when they land on yours. If you pass, it goes to auction: everyone takes turns to raise the bid or drop out, and the top bid wins.</li><li>Every character has a small power, like collecting 10% more rent or buying 5% cheaper. You see it when you pick a character.</li><li>Chaos Mode: news every 2 rounds, wild events three times as often, and everyone starts with a sabotage card and gets one at every Payday.</li><li>Daily challenge: the same starting board for everyone today. Beat your best score.</li><li>Unowned squares show their price. Owned ones show a tag in the owner's colour with the rent you pay there.</li><li>Every 3 rounds a breaking news headline hits, with a kopitiam rumour one round before. It can pay or charge everyone, or double or halve rents for some areas for 3 rounds.</li><li>Kopi Talk sometimes brings a lobang: put money in for a chance at a big payout, or play safe. Your choice.</li><li>Once in a blue moon, something wild happens: an en bloc jackpot, Ah Gong's inheritance, a circuit breaker or a property bubble.</li><li>Jackpot machine: you start with one spin and get another at every Payday. Bet ${H.SPIN_BETS.map(fmt).join(', ')}. Three durians pay 3x, three ang baos 2x, three oranges 1.5x, and three kopi give you a free Pick 1 of 2 roll. The machine is kinder to whoever is last and stingier to whoever leads.</li><li>The jackpot pot starts at ${fmt(H.POT_START)} and must drop before ${fmt(H.POT_CAP)}. Part of every losing bet, plus some GST and ERP, grows it. When it drops, a ${fmt(H.SPIN_BETS[2])} bet takes all of it, ${fmt(H.SPIN_BETS[1])} takes half and ${fmt(H.SPIN_BETS[0])} a quarter. After a win of up to ${fmt(H.BIG_LIMIT)}, go home with it or go big once: an even chance to double it. Huat Hour gives everyone a free spin, and 2 to whoever is last.</li><li>4D pool: buy one ${fmt(H.FOUR_PRICE)} number per draw. One number comes out every ${H.FOUR_EVERY} rounds and once more when the game ends. The closest ticket takes the whole pool. If the bank's own number is closer than everyone's, the pool rolls over to the next draw.</li><li>Danger rolls: when a big rent is within reach of your next roll, the board dims and the deadly squares turn red, with the odds of landing on one.</li><li>Own a whole colour set to double the rent and build storeys (up to 4, then a Tower). Build evenly.</li><li>Pass Payday to collect ${fmt(H.PAYDAY)} and a power-up, if you're not holding one: Grab Shortcut (+3 steps), Rent Shield (skip your next rent) or Taxman Visit (the richest other player pays you up to $1M). The further behind you are, the better your odds of the Taxman.</li><li>Hawker Centre: pick 1 of 3 ang baos.</li><li>Once every lap you can tap Pick 1 of 2 rolls: you roll twice and choose where to land.</li><li>Sabotage cards come from Payday, Kopi Talk and Ang Bao. Hold up to 2. Complain to MP stops a player's rent for a round, MRT Breakdown cancels their next roll, Report to IRAS taxes the richest player, Call Your Father pays you $1M, and Mother's Slipper blocks the next sabotage played on you.</li><li>MRT lines pay more the more lines you own. Senoko and Marina Barrage charge by the dice roll.</li><li>Kena ICT sends you to Tekong. Roll doubles, pay ${fmt(H.BAIL)} or use an exemption letter to book out. Three doubles in a row also sends you there.</li><li>Short of cash? Sell storeys or mortgage property. Can't pay at all? Bankrupt, GG.</li><li>Trade anytime on your turn. If a bot names a price, you can pay it, offer less, or walk away. Bots may offer you deals too.</li><li>With a round limit, the last 3 rounds are Huat Hour: night falls and landing rent is doubled. The richest player (cash plus property) wins when time is up.</li><li>The GitHub version counts how many games are played, with no names and no cookies.</li></ul>`;
+  return `<ul class="rules"><li>Everyone starts with ${fmt(H.START_CASH)}. With the BTO Ballot on, everyone also gets 2 HDB homes in different estates, paid from that money. Roll two dice and move around the island.</li><li>Land on unowned property to buy it. Others pay you rent when they land on yours. If you pass, it goes to auction: everyone takes turns to raise the bid or drop out, and the top bid wins.</li><li>Every character has a small power, like collecting 10% more rent or buying 5% cheaper. You see it when you pick a character.</li><li>Chaos Mode: news every 2 rounds, wild events three times as often, and everyone starts with a sabotage card and gets one at every Payday.</li><li>Daily challenge: the same starting board for everyone today. Beat your best score.</li><li>Unowned squares show their price. Owned ones show a tag in the owner's colour with the rent you pay there.</li><li>Every 3 rounds a breaking news headline hits, with a kopitiam rumour one round before. It can pay or charge everyone, or double or halve rents for some areas for 3 rounds.</li><li>Kopi Talk sometimes brings a lobang: put money in for a chance at a big payout, or play safe. Your choice.</li><li>Once in a blue moon, something wild happens: an en bloc jackpot, Ah Gong's inheritance, a circuit breaker or a property bubble.</li><li>Jackpot machine: you start with one spin and get another at every Payday. Bet ${H.SPIN_BETS.map(fmt).join(', ')}. Three durians pay 3x, three ang baos 2x, three oranges 1.5x, and three kopi give you a free Pick 1 of 2 roll. The machine is kinder to whoever is last and stingier to whoever leads.</li><li>The jackpot pot starts at ${fmt(H.POT_START)} and must drop before ${fmt(H.POT_CAP)}. Part of every losing bet, plus some GST and ERP, grows it. When it drops, a ${fmt(H.SPIN_BETS[2])} bet takes all of it, ${fmt(H.SPIN_BETS[1])} takes half and ${fmt(H.SPIN_BETS[0])} a quarter. After a win of up to ${fmt(H.BIG_LIMIT)}, go home with it or go big once: an even chance to double it. Huat Hour gives everyone a free spin, and 2 to whoever is last.</li><li>4D pool: buy one ${fmt(H.FOUR_PRICE)} number per draw. One number comes out every ${H.FOUR_EVERY} rounds and once more when the game ends. The closest ticket takes the whole pool. If the bank's own number is closer than everyone's, the pool rolls over to the next draw.</li><li>Danger rolls: when a big rent is within reach of your next roll, the board dims and the deadly squares turn red, with the odds of landing on one.</li><li>Own a whole colour set to double the rent and build storeys (up to 4, then a Tower). Build evenly.</li><li>Pass Payday to collect ${fmt(H.PAYDAY)} and a power-up, if you're not holding one: Grab Shortcut (+3 steps), Rent Shield (skip your next rent) or Taxman Visit (the richest other player pays you up to $1M). The further behind you are, the better your odds of the Taxman.</li><li>Hawker Centre: pick 1 of 3 ang baos.</li><li>Once every lap you can tap Pick 1 of 2 rolls: you roll twice and choose where to land.</li><li>Sabotage cards come from Payday, Kopi Talk and Ang Bao. Hold up to 2. Complain to MP stops a player's rent for a round, MRT Breakdown cancels their next roll, Report to IRAS taxes the richest player, Call Your Father pays you $1M, and Mother's Slipper blocks the next sabotage played on you.</li><li>MRT lines pay more the more lines you own. Senoko and Marina Barrage charge by the dice roll.</li><li>Kena ICT sends you to Tekong. Roll doubles, pay ${fmt(H.BAIL)} or use an exemption letter to book out. Three doubles in a row also sends you there.</li><li>Short of cash? Sell storeys or mortgage property. Can't pay at all? Bankrupt, GG.</li><li>Trade anytime on your turn. If a bot names a price, you can pay it, offer less, or walk away. Bots may offer you deals too.</li><li>With a round limit, the last 3 rounds are Huat Hour: night falls and landing rent is 1.5x. The richest player (cash plus property) wins when time is up.</li><li>The GitHub version counts how many games are played, with no names and no cookies.</li></ul>`;
 }
 const HOWTO = [
   { ic: 'die', h: 'Roll and move', t: 'Tap Roll. Your piece walks around Singapore.' },
@@ -4482,7 +4491,7 @@ function dailyResult() {
 
 // Anonymous play counts (GoatCounter, no cookies, no names). Only on the GitHub site.
 const STATS_ON = /(^|\.)github\.io$/.test(location.hostname) && !/[?&]nostats=1/.test(location.search);
-const APP_VER = '2.0.0';
+const APP_VER = '2.1.0';
 if (STATS_ON) {
   const g = document.createElement('script');
   g.async = true; g.src = 'https://gc.zgo.at/count.js';
@@ -4743,12 +4752,12 @@ function renderPot() {
 document.addEventListener('click', (e) => {
   if (!e.target.closest || !e.target.closest('#potSign') || !S || !S.luck) return;
   Snd.click();
-  if (!busy && isHuman(S.turn) && (S.phase === 'roll' || S.phase === 'end')) luckSheet(); else msg('You can try your luck on your own turn.');
+  if (!H.luckOpen(S, S.turn) && isHuman(S.turn)) msg('The jackpot machine and 4D open at your first Payday.'); else if (!busy && isHuman(S.turn) && (S.phase === 'roll' || S.phase === 'end')) luckSheet(); else msg('You can try your luck on your own turn.');
 });
 function fourWhen() { const n = H.fourLeft(S); return n > 0 ? 'Next draw in ' + n + (n === 1 ? ' round' : ' rounds') : 'Last draw: when the game ends'; }
 // The sheet with the machine and the 4D slip. `LUCK.after` carries the result of the last spin.
 function luckSheet() {
-  if (!S || !S.luck || busy || !isHuman(S.turn) || (S.phase !== 'roll' && S.phase !== 'end')) return;
+  if (!S || !S.luck || busy || !isHuman(S.turn) || (S.phase !== 'roll' && S.phase !== 'end') || !H.luckOpen(S, S.turn)) return;
   const p = S.turn, pl = S.players[p], a = LUCK.after || {}, n = spinsOf(p), tix = S.luck.tix[p];
   LUCK.after = null; $('#tip').classList.remove('show');
   const can = H.SPIN_BETS.filter((b) => b <= pl.cash);

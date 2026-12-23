@@ -222,7 +222,7 @@ var Huat = (() => {
       seed: (seed == null ? (Date.now() ^ (Math.random() * 1e9)) : seed) | 0,
       players: cfg.players.map((p, i) => ({
         id: i, name: p.name, kind: p.kind, token: p.token, color: p.color,
-        cash: START_CASH, pos: 0, jail: false, jailTurns: 0, free: 0, out: false, doubles: 0, sabs: [], pick2: true, spins: 1,
+        cash: START_CASH, pos: 0, jail: false, jailTurns: 0, free: 0, out: false, doubles: 0, sabs: [], pick2: true, spins: 1, luckOn: false,
       })),
       own: Array(N).fill(-1), lvl: Array(N).fill(0), mort: Array(N).fill(false),
       turn: 0, phase: 'roll', round: 1, maxRounds: cfg.maxRounds || 0, botStyle: cfg.botStyle || 'kiasu',
@@ -282,6 +282,7 @@ var Huat = (() => {
   }
   // The final stretch: landing rent doubles for the last 3 rounds (only the last one in a very short game).
   const FINAL_ROUNDS = 3;
+  const HUAT_MULT = 1.5; // Huat Hour landing rent (was 2x: a $5M+ lead entering it was lost 17% of the time, now 11%)
   const finalLen = (s) => (s.maxRounds > FINAL_ROUNDS ? FINAL_ROUNDS : 1);
   const finalRound = (s) => !!s.maxRounds && s.maxRounds > 1 && s.round > s.maxRounds - finalLen(s) && s.round <= s.maxRounds;
   const lastRound = (s) => !!s.maxRounds && s.maxRounds > 1 && s.round === s.maxRounds;
@@ -460,7 +461,8 @@ var Huat = (() => {
   }
   const newMark = (s) => { const from = Math.max(s.luck.pot, POT_START); return from >= POT_CAP ? POT_CAP : r10(from + rng(s) * (POT_CAP - from)); };
   function feedPot(s, amt) { const L = s.luck; if (!L) return 0; const before = L.pot; L.pot = Math.min(POT_CAP, r10(L.pot + amt)); return L.pot - before; }
-  const canSpin = (s, p = s.turn) => !!s.luck && (s.phase === 'roll' || s.phase === 'end') && s.turn === p && !s.players[p].out && !s.players[p].jail && s.players[p].spins > 0 && s.players[p].cash >= SPIN_BETS[0];
+  const luckOpen = (s, p) => s.players[p].luckOn !== false; // opens at a player's first Payday
+  const canSpin = (s, p = s.turn) => !!s.luck && luckOpen(s, p) && (s.phase === 'roll' || s.phase === 'end') && s.turn === p && !s.players[p].out && !s.players[p].jail && s.players[p].spins > 0 && s.players[p].cash >= SPIN_BETS[0];
   function payLuck(s, g, ev) {
     addCash(s, g.p, g.win, 'Jackpot machine', ev);
     const st = stat(s, g.p); st.luckOut = (st.luckOut || 0) + g.win;
@@ -521,7 +523,7 @@ var Huat = (() => {
     return s.maxRounds && next > s.maxRounds ? s.maxRounds - r : next - r;
   };
   const fourPool = (s) => (s.luck ? (s.luck.pool == null ? FOUR_SEED : s.luck.pool) : 0);
-  const canFour = (s, p = s.turn) => !!s.luck && (s.phase === 'roll' || s.phase === 'end') && s.turn === p && !s.players[p].out && s.luck.tix[p] == null && s.players[p].cash >= FOUR_PRICE;
+  const canFour = (s, p = s.turn) => !!s.luck && luckOpen(s, p) && (s.phase === 'roll' || s.phase === 'end') && s.turn === p && !s.players[p].out && s.luck.tix[p] == null && s.players[p].cash >= FOUR_PRICE;
   function buyFour(s, num) {
     const ev = [], p = s.turn;
     num = String(num);
@@ -565,7 +567,7 @@ var Huat = (() => {
     if (!s.luck) return;
     const live = s.players.filter((o) => !o.out).map((o) => o.id);
     const last = live.slice().sort((a, b) => netWorth(s, a) - netWorth(s, b))[0];
-    live.forEach((p) => { s.players[p].spins = Math.min(SPIN_MAX, (s.players[p].spins || 0) + (p === last ? 2 : 1)); });
+    live.forEach((p) => { s.players[p].luckOn = true; s.players[p].spins = Math.min(SPIN_MAX, (s.players[p].spins || 0) + (p === last ? 2 : 1)); });
     ev.push({ t: 'lateSpins', last });
   }
   // Bots play too. Some characters are braver than others.
@@ -728,7 +730,8 @@ var Huat = (() => {
     return Math.round(base * rate * newsMult(s, q.group) / 10) * 10;
   }
   function landingRent(s, i, diceTotal, mult = 1) {
-    let r = rentFor(s, i, diceTotal, mult) * (finalRound(s) ? 2 : 1);
+    let r = rentFor(s, i, diceTotal, mult);
+    if (finalRound(s)) r = Math.round(r * HUAT_MULT / 10) * 10;
     const o = s.own[i], k = pw(s, o);
     if (k === 'durian') r = Math.round(r * 1.1 / 10) * 10;
     if (k === 'mrt' && SQ[i].type === 'mrt') r = Math.round(r * 1.5 / 10) * 10;
@@ -885,8 +888,11 @@ var Huat = (() => {
       const jackpot = to === 0 && !opts.direct;
       const amt = jackpot ? PAYDAY * 2 : PAYDAY;
       addCash(s, p, amt, 'Payday', ev);
+      const opened = s.luck && pl.luckOn === false;
+      if (opened) pl.luckOn = true;
       const spun = s.luck && (pl.spins || 0) < SPIN_MAX;
       if (spun) pl.spins = (pl.spins || 0) + 1;
+      if (opened) ev.push({ t: 'luckOpen', p });
       ev.push({ t: 'banner', text: jackpot ? 'Double Payday!' : 'Payday!', sub: (jackpot ? 'Landed right on it: +' + fmt(amt) : '+' + fmt(amt)) + (spun ? ' and a jackpot spin' : ''), kind: 'huat', payday: true, jackpot });
       if (pw(s, p) === 'boba') addCash(s, p, BOBA_BONUS, 'Full Hustle bonus', ev);
       const ten = tenants(s, p);
@@ -1657,7 +1663,7 @@ var Huat = (() => {
   return {
     SQ, N, GROUPS, NEWS_ROUNDS, tenants, stallChoice, GRAB, WAIT_PAY, coeBid, coeBidder, COE_MAX, COE_STEP, COE_PRIZE, COE_EVERY, POWERS, pw, priceFor, bailFor, aucBid, aucBidder, AUC_STEP, timeLeft, gamble, wild, SABS, SAB_MAX, giveSab, useSab, canSab, rollTwo, chooseRoll, destCost, destOf, haggle, withExtra, GROUP_SQ, MRT_COLORS, ANG, KOPI, NEWS, TEKONG, HAWKER, GOTEKONG, ANG_POOL, pickAng, ITEMS, useItem, giveItem, behind, finalRound, PAYDAY, START_CASH, BAIL, LEVEL_NAMES, MRT_RENT,
     SPIN_BETS, SPIN_PAYS, KOPI_ODDS, REELS, BIG_MAX, BIG_LIMIT, SPIN_MAX, POT_START, POT_CAP, POT_FEED, potShare, kindness, canSpin, spin, goBig, FOUR_PRICE, FOUR_EVERY, FOUR_SEED, fourPool, fourOff, fourLeft, canFour, buyFour,
-    dangers, rentDue, rentPain, bestMoments, completesFor, finalLen, lastRound, ODDS,
+    dangers, rentDue, rentPain, bestMoments, completesFor, finalLen, lastRound, ODDS, HUAT_MULT, luckOpen,
     newGame, propose, answerProposal, roll, buy, decline, endTurn, build, sell, mortgage, unmortgage, jailPay, jailCard, payDebt, giveUp, autoRaise,
     applyTrade, tradeValid, botJudge, botStep, rentFor, canBuild, canSell, canMortgage, canUnmortgage, mortValue, unmortCost,
     setPlan, buildSet, landingRent, deedRent, income, lease, say, netWorth, liquidValue, groupOwned, fmt, BUYABLE, alive, finish,

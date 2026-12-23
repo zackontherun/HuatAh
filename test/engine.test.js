@@ -304,12 +304,12 @@ test('Rent Shield skips one rent, Shortcut adds 3 steps, Taxman takes from the r
   assert.equal(s3.players[0].cash, a + 1000); assert.equal(s3.players[2].cash, b - 1000);
 });
 
-test('final round doubles rent', () => {
+test('Huat Hour raises rent by half', () => {
   const s = H.newGame(cfg(2, 'human', 5), 15);
   s.round = 5; s.own[3] = 1; s.players[0].pos = 0;
   const c = s.players[0].cash, r = H.rentFor(s, 3, 3, 1);
   H.roll(s, [1, 2]);
-  assert.equal(c - s.players[0].cash, r * 2);
+  assert.equal(c - s.players[0].cash, Math.round(r * H.HUAT_MULT / 10) * 10);
 });
 
 test('Steady rent settles once per round, after doubles and before scoring', () => {
@@ -351,7 +351,7 @@ test('board and charged rent agree when news and final round stack', () => {
   s.round = 10; s.own[9] = 1; s.lvl[9] = 5; s.news = {g:['B'],m:2};
   s.players[0].cash = 30000;
   const quote = H.landingRent(s, 9, 9);
-  assert.equal(quote, 22100);
+  assert.equal(quote, 16580, 'news 2x, then Huat Hour 1.5x');
   H.roll(s, [4,5]);
   assert.equal(s.players[0].cash, 30000 - quote);
   assert.equal(H.lease(s, 9), 100);
@@ -818,7 +818,7 @@ test('1.8 Moment of the Game: remembers rent, escapes, comebacks and the worst d
 });
 
 // ---------------- 1.9: jackpot machine and 4D ----------------
-const luckGame = (n = 4, extra = {}) => H.newGame({ players: Array.from({ length: n }, (_, i) => ({ name: 'P' + i, kind: i ? 'bot' : 'human', token: i + 3, color: 'x' })), maxRounds: 15, ...extra }, 11);
+const luckGame = (n = 4, extra = {}) => { const g = H.newGame({ players: Array.from({ length: n }, (_, i) => ({ name: 'P' + i, kind: i ? 'bot' : 'human', token: i + 3, color: 'x' })), maxRounds: 15, ...extra }, 11); g.players.forEach((p) => { p.luckOn = true; }); return g; };
 // Tries seeds until `ok` likes the events; the winning seed's state and events come back.
 const seek = (make, run, ok) => { for (let k = 1; k < 60000; k++) { const s = make(); s.seed = k * 31; const ev = run(s); if (ok(ev, s)) return { s, ev }; } throw new Error('no seed found'); };
 
@@ -920,6 +920,21 @@ test('2.0 4D pool: tickets fill the pool, the closest number takes it, the bank 
   assert.ok(last && !last.rolled && last.res[0].win > 0, 'the last draw always pays the closest ticket');
   const ts = ev.map((e) => e.t);
   assert.ok(ts.indexOf('fourDraw') < ts.indexOf('over'));
+});
+
+test('2.1 jackpot and 4D open at a player\'s first Payday', () => {
+  const s = H.newGame({ players: [0, 1].map((i) => ({ name: 'P' + i, kind: i ? 'bot' : 'human', token: i + 3, color: 'x' })), maxRounds: 15 }, 4);
+  assert.strictEqual(H.luckOpen(s, 0), false);
+  assert.deepStrictEqual(H.spin(s, 200), [], 'closed before Payday');
+  assert.deepStrictEqual(H.buyFour(s, '1234'), [], 'no 4D before Payday');
+  s.players[0].pos = 34;
+  let ev = []; for (let k = 1; k < 500; k++) { const g = JSON.parse(JSON.stringify(s)); g.seed = k; ev = H.roll(g); if (g.players[0].pos < 34 && !g.players[0].jail) { Object.assign(s, g); break; } }
+  assert.ok(ev.some((e) => e.t === 'luckOpen' && e.p === 0));
+  assert.strictEqual(H.luckOpen(s, 0), true);
+  assert.strictEqual(s.players[0].spins, 2, 'the first spin plus the Payday spin');
+  const old = H.newGame({ players: [0, 1].map((i) => ({ name: 'P' + i, kind: 'bot', token: i + 3, color: 'x' })), maxRounds: 15 }, 4);
+  delete old.players[0].luckOn;
+  assert.strictEqual(H.luckOpen(old, 0), true, 'games saved before 2.1 stay open');
 });
 
 test('1.9 luck can be switched off, and saved games from before it still play on', () => {

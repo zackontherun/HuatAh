@@ -12,7 +12,15 @@ Build from source: `node build.js` bundles `src/` into `dist/index.html`. Tests:
 
 Tick **Steady rent** in Custom Game for a 10- or 25-round game. Leave it off for the original rules. In-progress games keep the rules they started with.
 
-Each round ends with a bank payment to every player for their unmortgaged homes. The payment is based on list price, rounded to the nearest $10k per home. A single property earns 1%, a complete set earns 2%, one to four storeys earn 3–6%, and a tower earns 8%. Buildings of three storeys or more charge about 35% less landing rent. News and Huat Hour (the last 3 rounds) affect landing rent only.
+Each round ends with a bank payment to every player for their unmortgaged homes. The payment is based on list price, rounded to the nearest $10k per home. A single property earns 1%, a complete set earns 2%, one to four storeys earn 3–6%, and a tower earns 8%. Buildings of three storeys or more charge about 35% less landing rent. News and Huat Hour (the last 3 rounds, 1.5x) affect landing rent only.
+
+## What's new in 2.1
+
+- **The scoreboard shows worth**, the number players are ranked by, instead of cash. Cash still shows beside it when it falls under $1M.
+- **Jackpot and 4D open at your first Payday**, so the first turn only asks you to roll. Your starting spin waits for you.
+- **Huat Hour is calmer:** landing rent in the last 3 rounds is 1.5x (was 2x). In bot games, a player leading by $5M or more going into Huat Hour now wins 89% of the time (was 83%), while close races stay open.
+- A rare crash when money floated up after leaving a game is fixed.
+- Online: everyone in a room needs version 2.1.0.
 
 ## What's new in 2.0
 
@@ -36,7 +44,7 @@ Each round ends with a bank payment to every player for their unmortgaged homes.
 
 - **Danger rolls:** when a big rent is in reach, the squares that would hurt light up red and the game shows your odds. The board dims, the camera moves in and the last three steps slow down. A miss gets a HENG AH!, a hit gets a WALAO!
 - **A city that grows:** every home stands in the middle of the board in its owner's colour, and storeys rise as they are built. Night falls for Huat Hour.
-- **Huat Hour:** landing rent is doubled in the last 3 rounds, not only the last one.
+- **Huat Hour:** landing rent goes up in the last 3 rounds, not only the last one.
 - **Moment of the Game:** the end screen opens with the biggest hit, escape, deal or comeback, and makes a picture to share.
 - **Play now has 3 bots.** COE bidding, sabotage cards and kopitiam rumours unlock after your first finished game.
 - **Balance:** a storey costs $1M on condos (was $1.5M) and $1.2M on landed homes (was $2M). En bloc pays 2x (was 3x).

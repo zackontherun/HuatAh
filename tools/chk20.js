@@ -32,7 +32,7 @@ for(const want of ['win','roll']){
 }
 // 2) a jackpot drop for the player
 await closeAll();await settle();
-K.S.turn=0;K.S.phase='roll';K.S.players[0].spins=1;K.S.players[0].jail=false;K.S.luck.pot=3600;K.S.luck.mark=3000;K.S.players[0].cash=20000;
+K.S.turn=0;K.S.phase='roll';K.S.players[0].luckOn=true;K.renderAll();K.S.players[0].spins=1;K.S.players[0].jail=false;K.S.luck.pot=3600;K.S.luck.mark=3000;K.S.players[0].cash=20000;
 const c0=K.S.players[0].cash;
 d.querySelector('#acts [data-k="luck"]')?.click();await sleep(30);
 d.querySelector('[data-bet="800"]').click();d.querySelector('#spin').click();
