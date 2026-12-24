@@ -21,25 +21,16 @@ let NET = null;             // online room: { host, me, code, ... }
 let prefs = Object.assign({ sound: true, speed: 1, seats: null, len: 15, style: 'kiasu', tips: true, tut: 0, auctions: true, powers: true, chaos: false, watch: true, autoEnd: true }, store.get(PREFS) || {});
 if (prefs.ballot == null) prefs.ballot = true;
 let L = { cs: 42, cw: 42, ch: 42, land: true };
-// Routine bot moves run faster so you spend your time deciding, not waiting.
-// Anything that touches a person, plus news and big moments, keeps normal speed.
-const BOT_X = 2.5;
-let fastNow = false;
+// Use the selected speed for every seat, including routine bot moves.
+const STEP_MS = 215;
 // Every pause in a show goes through nap(), so one tap can cut the rest of the show short.
 const naps = new Set();
 let runId = 0; // goes up when a game starts or ends, so a show left over from the last one stops itself
 let rushing = false, theirs = false; // rushing: the player tapped to skip. theirs: the show is someone else's turn.
 const nap = (ms) => new Promise((ok) => { const x = { end: () => { clearTimeout(x.t); naps.delete(x); ok(); } }; x.t = setTimeout(x.end, rushing ? Math.min(ms, 40) : ms); naps.add(x); });
-const W = (ms) => nap(ms / (prefs.speed * (fastNow ? BOT_X : 1)));
+const W = (ms) => nap(ms / prefs.speed);
 // Text people need to read stays up at least `min` real ms, even at 4x.
-const Wread = (ms, min) => nap(Math.max(ms / (prefs.speed * (fastNow ? BOT_X : 1)), min));
-const SLOW_EV = new Set(['news', 'rumour', 'wild', 'gamble', 'gambleResult', 'set', 'finalRound', 'card', 'angpick', 'proposal', 'over', 'bankrupt', 'useItem', 'shield', 'auction', 'aucEnd', 'sab', 'sabGet', 'stall', 'choice', 'rentOff', 'fourDraw']);
-function routine(e) {
-  if (!S || isHuman(S.turn) || SLOW_EV.has(e.t) || e.t === 'move' || (e.t === 'dice' && e.risk)) return false;
-  if (e.t === 'rent' || e.t === 'cash' || e.t === 'banner') return !(isHuman(e.to) || isHuman(e.p)) && !(lastRent && (isHuman(lastRent.to) || lastRent.pain > 1));
-  return true;
-}
-
+const Wread = (ms, min) => nap(Math.max(ms / prefs.speed, min));
 // ---------------- Sound ----------------
 // Portraits of the 3D characters (src/thumbs.js: Thumbs.face[token][mood]) replace the drawings when they are there.
 const PMOOD = { smug: 'happy', shock: 'cry' }; // moods without a portrait of their own
@@ -280,7 +271,7 @@ function c3(name, ...a) {
   const C = G3 && window.City; if (!C || typeof C[name] !== 'function') return undefined;
   try { return C[name](...a); } catch (e) { if (!oops3.has(name)) { oops3.add(name); console.warn('City.' + name + ': ' + (e && e.message)); } return undefined; }
 }
-const spd3 = () => (rushing ? 12 : Math.min(12, prefs.speed * (fastNow ? BOT_X : 1)));
+const spd3 = () => (rushing ? 12 : Math.min(12, prefs.speed));
 // Wait for something in the city to finish, but never much longer than `ms` of game time: a lost promise must not stop the game.
 const hold3 = (p, ms) => (p && p.then ? Promise.race([p.catch(() => {}), nap(ms / spd3() * 1.3 + 420)]) : Promise.resolve());
 let rate3 = 0;
@@ -1186,14 +1177,14 @@ async function walk3(e) {
   look3(me ? 'follow' : 'wide', { k: e.p }); c3('hideDice');
   while (k !== e.to) {
     k = e.back ? (k - 1 + H.N) % H.N : (k + 1) % H.N; left--;
-    const tense = show && left < 3, huge = show && show.risk.pain > 1; let ms = me ? 215 : 130;
+    const tense = show && left < 3, huge = show && show.risk.pain > 1; let ms = STEP_MS;
     if (tense) { ms = (huge ? [620, 540, 440] : [430, 380, 330])[left]; look3('close', { k: e.p }); Snd.heart(huge ? 0.5 - left * 0.08 : 0.34); }
     Snd.step(tense ? 1.5 - left * 0.17 : 1); disp.pos[e.p] = at3[e.p] = k;
     const h = c3('hop', e.p, k, ms, tense ? 0.8 : 0.5); if (h) await hold3(h, ms); else await W(ms);
   }
   c3('seat'); c3('faceCam', e.p); c3('hideDice'); hl(e.to);
   if (show && !show.risk.hit) { await stageMiss(); return; }
-  await W(show ? 120 : me ? 260 : 90);
+  await W(show ? 120 : 260);
 }
 let lastOut = 0; // who went bankrupt last
 const lastCash = (ev, e, k) => { let v = 0; for (const x of ev) { if (x === e) break; if (x.t === 'cash' && x.p === k && x.d > 0) v = x.d; } return v; };
@@ -1202,17 +1193,16 @@ async function play(ev) {
   if (G3) { PEND3 = new Map(); ev.forEach((e) => { if (e.t === 'build') { if (!PEND3.has(e.i)) PEND3.set(e.i, []); PEND3.get(e.i).push({ lvl: e.lvl, down: !!e.down }); } }); }
   msgK = null; if (G3) msg('');
   carry(ev);
-  try { await playAll(ev); } finally { PEND3 = null; fastNow = false; msgK = null; pace3(); }
+  try { await playAll(ev); } finally { PEND3 = null; msgK = null; pace3(); }
 }
 async function playAll(ev) {
   const id = runId;
   for (const e of ev) {
     if (id !== runId || !S) return;
     if (e.p != null && e.p >= 0) msgK = e.p;
-    fastNow = routine(e); pace3();
     if (G3 && e.t !== 'dice' && e.t !== 'move') lightsOff(); // one show at a time
     switch (e.t) {
-      case 'dice': if (e.risk) await stageOn(e); else if (H.lastRound(S) && !fastNow) { msg(S.players[e.p].name + ' rolls in the final round...'); Snd.drumroll(0.8); await W(850); } if (G3) { look3(isHuman(e.p) ? 'follow' : 'wide', { k: e.p }); if (!e.risk) { clearTags(); msg(H.say(S.players[e.p].name, 'roll') + '...'); } c3('setDice', isHuman(e.p) ? worn().dice : 'classic'); Snd.dice(); await hold3(c3('roll', e.d), 1110); } else { Snd.dice(); setDice(e.d, true); } msg(S.players[e.p].name + ' rolled ' + (e.d[0] + e.d[1]) + (e.d[0] === e.d[1] ? ', doubles!' : '')); feed('Rolled ' + (e.d[0] + e.d[1]) + (e.d[0] === e.d[1] ? ' (doubles)' : ''), e.p); await W(G3 ? (isHuman(e.p) ? 380 : 260) : isHuman(e.p) ? 650 : 850); break;
+      case 'dice': if (e.risk) await stageOn(e); else if (H.lastRound(S)) { msg(S.players[e.p].name + ' rolls in the final round...'); Snd.drumroll(0.8); await W(850); } if (G3) { look3(isHuman(e.p) ? 'follow' : 'wide', { k: e.p }); if (!e.risk) { clearTags(); msg(H.say(S.players[e.p].name, 'roll') + '...'); } c3('setDice', isHuman(e.p) ? worn().dice : 'classic'); Snd.dice(); await hold3(c3('roll', e.d), 1110); } else { Snd.dice(); setDice(e.d, true); } msg(S.players[e.p].name + ' rolled ' + (e.d[0] + e.d[1]) + (e.d[0] === e.d[1] ? ', doubles!' : '')); feed('Rolled ' + (e.d[0] + e.d[1]) + (e.d[0] === e.d[1] ? ' (doubles)' : ''), e.p); await W(G3 ? (isHuman(e.p) ? 380 : 260) : isHuman(e.p) ? 650 : 850); break;
       case 'move': {
         if (G3) { await walk3(e); break; }
         if (!e.direct && e.from >= 0 && prefs.watch === false && !isHuman(e.p)) { disp.pos[e.p] = e.to; placeAll(); placeTok(e.p, true); hl(e.to); renderSpot(e.p); Snd.step(); await W(450); if (STAGE && !STAGE.risk.hit) await stageMiss(); break; }
@@ -1220,7 +1210,6 @@ async function playAll(ev) {
         let k = e.from;
         const show = STAGE && STAGE.p === e.p && !STAGE.walked ? STAGE : null;
         if (show) show.walked = true;
-        const quick = !show && !isHuman(e.p); // quiet bot walks are brisk, so the tense ones stand out
         let left = e.steps || 0;
         while (k !== e.to) {
           k = e.back ? (k - 1 + H.N) % H.N : (k + 1) % H.N;
@@ -1230,12 +1219,12 @@ async function playAll(ev) {
             const huge = show.risk.pain > 1;
             Snd.step(1.5 - left * 0.17); if (huge) { Snd.heart(0.5 - left * 0.08); camera(k, 1.2 - left * 0.04); }
             await W((huge ? [620, 520, 380] : [380, 320, 270])[Math.max(0, left)]);
-          } else { Snd.step(); await W(quick ? 150 : 220); }
+          } else { Snd.step(); await W(220); }
           if (show) { const c = $('#c' + k); if (c && k !== e.to && c.classList.contains('deadly')) c.classList.add('past'); }
         }
         placeAll(); hl(e.to); renderSpot(e.p);
         if (show && !show.risk.hit) { await stageMiss(); break; }
-        await W(show ? 150 : quick ? 320 : 450); break;
+        await W(show ? 150 : 450); break;
       }
       case 'cash': {
         disp.cash[e.p] += e.d;
@@ -1452,9 +1441,7 @@ async function act(fn, ...args) {
     if (NET && NET.host) setTimeout(netDrain, 0);
   }
 }
-// ---------------- Everyone else's turns, all at once ----------------
-// Bots play until something happens that a person should see. The quiet part is shown as one lively montage:
-// pieces hop together, totals pop on their cards, and one line says what each of them did.
+// Batch quiet events for the engine and network, then show each turn in order.
 const person = (s, k) => k != null && k >= 0 && !!s.players[k] && s.players[k].kind !== 'bot';
 const botPlays = (s, k) => k >= 0 && (!person(s, k) || !!(NET && NET.host && NET.auto === k));
 function loud(ev, was, s) {
@@ -1548,14 +1535,35 @@ async function montage(evs, was, yours, more) {
     if (!cur) tracks.push(cur = { p, ev: [] });
     cur.ev.push(e);
   });
-  fastNow = false; pace3(); hl(-1); renderDanger(); hideBanner(); aucClose();
+  pace3(); hl(-1); renderDanger(); hideBanner(); aucClose();
   if (tracks.length) {
-    MONT = new Set(tracks.map((t) => t.p));
     PEND3 = new Map(); evs.forEach((e) => { if (e.t === 'build') { if (!PEND3.has(e.i)) PEND3.set(e.i, []); PEND3.get(e.i).push({ lvl: e.lvl, down: !!e.down }); } });
-    if (G3) { c3('hideDice'); c3('reach', null); look3('montage', { ks: [...MONT] }); players3(); }
-    const plan = recapPlan(tracks), done = [], shown = []; recapOpen(plan); if (yours) nap(650 / Math.min(prefs.speed, 4)).then(() => { if (busy && MONT && id === runId && !rushing) { early = true; renderActs(); } });
-    try { await Promise.all(tracks.map(async (t, n) => { await W(20 + n * 110); await track3(t, id, more); if (id === runId && S) { done[n] = 1; tracks.forEach((_, q) => { if (!shown[q] && done.slice(0, q + 1).filter(Boolean).length === q + 1) { shown[q] = 1; recapLine(plan, q); } }); } })); }
-    finally { PEND3 = null; MONT = null; early = false; }
+    if (G3) { c3('hideDice'); c3('reach', null); }
+    const plan = recapPlan(tracks);
+    recapOpen(plan);
+    try {
+      for (const [n, t] of tracks.entries()) {
+        if (id !== runId || !S) return;
+        MONT = new Set([t.p]);
+        if (G3 && !rushing) {
+          if (prefs.watch !== false) look3('montage', { ks: [t.p] });
+          players3();
+        }
+        const row = $('#rc' + t.p);
+        if (row && t.ev.some((e) => e.t === 'dice')) row.style.display = '';
+        // Only offer an early roll during the final opponent. Tapping skips the rest.
+        if (yours && n === tracks.length - 1 && !rushing) {
+          const active = MONT;
+          W(650).then(() => { if (busy && MONT === active && id === runId && !rushing) { early = true; renderActs(); } });
+        }
+        await track3(t, id);
+        if (id !== runId || !S) return;
+        recapLine(plan, n);
+        if (!rushing && prefs.watch !== false) await W(400);
+      }
+    } finally {
+      if (id === runId) { PEND3 = null; MONT = null; early = false; recapHold(); }
+    }
   }
   carry(evs); if (id !== runId || !S) return;
   if (isHuman(S.turn) && S.phase === 'roll') Snd.good();
@@ -1565,21 +1573,31 @@ async function montage(evs, was, yours, more) {
   });
   await W(yours || !tracks.length ? 40 : more ? 220 : 200);
 }
-async function track3(t, id, more) {
-  const steps = t.ev.reduce((a, e) => a + (e.t === 'move' && !e.direct && e.from >= 0 ? (e.back ? (e.from - e.to + H.N) % H.N : (e.to - e.from + H.N) % H.N) : 0), 0), ms = Math.max(65, Math.min(140, (more ? 720 : 900) / Math.max(1, steps)));
+async function track3(t, id) {
+  const ms = G3 ? STEP_MS : 220;
   for (const e of t.ev) if (id !== runId || !S) return; else switch (e.t) {
-    case 'dice': rollPop(e.p, e.d[0] + e.d[1], e.d[0] === e.d[1]); await W(90); break;
+    case 'dice': rollPop(e.p, e.d[0] + e.d[1], e.d[0] === e.d[1]); await W(prefs.watch === false ? 90 : 550); break;
     case 'move': {
-      if (e.direct || e.from < 0 || (prefs.watch === false)) { disp.pos[e.p] = at3[e.p] = e.to; if (G3) { if (prefs.watch === false) c3('place', e.p, e.to); else await hold3(c3('fly', e.p, e.to), 900); } else { placeTok(e.p, true); await W(150); } break; }
+      if (e.direct || e.from < 0 || rushing || prefs.watch === false) { disp.pos[e.p] = at3[e.p] = e.to; if (G3) { if (rushing || prefs.watch === false) c3('place', e.p, e.to); else await hold3(c3('fly', e.p, e.to), 900); } else { placeTok(e.p, true); await W(150); } break; }
       let k = e.from;
-      while (k !== e.to && id === runId) { k = e.back ? (k - 1 + H.N) % H.N : (k + 1) % H.N; disp.pos[e.p] = at3[e.p] = k; Snd.step(0.8); if (G3) await hold3(c3('hop', e.p, k, ms, 0.5), ms); else { placeTok(e.p, true); await W(ms); } }
+      while (k !== e.to && id === runId) {
+        if (rushing) {
+          disp.pos[e.p] = at3[e.p] = e.to;
+          if (G3) c3('place', e.p, e.to); else placeTok(e.p, false);
+          break;
+        }
+        k = e.back ? (k - 1 + H.N) % H.N : (k + 1) % H.N;
+        disp.pos[e.p] = at3[e.p] = k; Snd.step(0.8);
+        if (G3) await hold3(c3('hop', e.p, k, ms, 0.5), ms);
+        else { placeTok(e.p, true); await W(ms); }
+      }
       c3('seat'); break;
     }
     case 'cash': disp.cash[e.p] += e.d; if (isHuman(e.p)) floatText(e.p, (e.d > 0 ? '+' : '-') + fmt(Math.abs(e.d)), e.d > 0 ? '#16a34a' : '#c8102e'); renderPlayers(); break;
-    case 'rent': if (isHuman(e.to)) { note3('rent', e.amt); face(e.to, 'happy'); } if (G3) c3('pay', e.p, e.to, isHuman(e.to) ? 22 : 12); if (isHuman(e.to)) Snd.coins(); else Snd.coin(); await W(120); break;
-    case 'bought': Snd.stamp(); if (G3) { tile3(e.i); boom3(e.i, 18, [S.players[e.p].color, '#ffffff', '#ffc93c']); } else { renderCells(); stampAt(e.i, 'SOLD', S.players[e.p].color); } await W(110); break;
+    case 'rent': if (isHuman(e.to)) { note3('rent', e.amt); face(e.to, 'happy'); } if (G3) c3('pay', e.p, e.to, isHuman(e.to) ? 22 : 12); if (isHuman(e.to)) Snd.coins(); else Snd.coin(); await W(360); break;
+    case 'bought': Snd.stamp(); if (G3) { tile3(e.i); boom3(e.i, 18, [S.players[e.p].color, '#ffffff', '#ffc93c']); } else { renderCells(); stampAt(e.i, 'SOLD', S.players[e.p].color); } await W(360); break;
     case 'aucEnd': if (e.p >= 0) { if (G3) tile3(e.i); else renderCells(); } break;
-    case 'build': { const w = PEND3 && PEND3.get(e.i); if (w) w.shift(); if (G3) tile3(e.i); else renderCells(); if (!e.down) Snd.build(); await W(90); break; }
+    case 'build': { const w = PEND3 && PEND3.get(e.i); if (w) w.shift(); if (G3) tile3(e.i); else renderCells(); if (!e.down) Snd.build(); await W(250); break; }
     case 'trade': if (G3) [...e.o.give, ...e.o.get].forEach(tile3); else renderCells(); break;
     case 'mort': if (G3) tile3(e.i); break;
     case 'spin': case 'bigFlip': if (e.potNow != null) { disp.pot = e.potNow; renderPot(); } break;
@@ -1658,12 +1676,12 @@ function recapPlan(tracks) {
   const last = {}; tracks.forEach((t, n) => { last[t.p] = n; t.ev.forEach((e) => { if (e.t === 'cash') last[e.p] = n; }); });
   return recapOf(evs, tracks[0].p, recapNm, H, fmt).filter((x) => x.text && !(person(S, x.p) && (!NET || isHuman(x.p))) && (tracks.some((t) => t.p === x.p) || x.parts.some((o) => Math.abs(o.amt) >= 500)))
     .map((x) => { const t = x.p === tracks[0].p && CARRY.ev.length ? recapOf(tracks[0].ev, x.p, recapNm, H, fmt).find((y) => y.p === x.p && y.all.length) : x; return Object.assign(x, { log: t ? t.text : '' }); })
-    .map((x) => Object.assign(x, { at: last[x.p] != null ? last[x.p] : tracks.length - 1, rolls: tracks.some((t) => t.p === x.p && t.ev.some((e) => e.t === 'dice')) }))
+    .map((x) => Object.assign(x, { at: last[x.p] != null ? last[x.p] : tracks.length - 1 }))
     .sort((a, b) => (tracks.findIndex((t) => t.p === a.p) + 99) % 99 - (tracks.findIndex((t) => t.p === b.p) + 99) % 99);
 }
 function recapOpen(plan) {
   const el = $('#recap'); if (!el) return; if (!plan.length) { recapClose(); return; }
-  clearTimeout(recapT); el.innerHTML = plan.map((x) => `<div id="rc${x.p}"${x.rolls ? '' : ' style="display:none"'}><span class="tk">${Art.token(S.players[x.p].token)}</span><span><b>${esc(S.players[x.p].name)}</b> <i>rolls...</i></span></div>`).join('');
+  clearTimeout(recapT); el.innerHTML = plan.map((x) => `<div id="rc${x.p}" style="display:none"><span class="tk">${Art.token(S.players[x.p].token)}</span><span><b>${esc(S.players[x.p].name)}</b> <i>rolls...</i></span></div>`).join('');
   el.className = 'on'; msg(''); insets3();
 }
 function recapLine(plan, n) {
@@ -1671,7 +1689,7 @@ function recapLine(plan, n) {
     const d = $('#rc' + x.p); if (x.log) feed(x.log[0].toUpperCase() + x.log.slice(1), x.p);
     if (d) { d.classList.add('in'); d.style.display = ''; $('i', d).textContent = x.text; if (x.net) d.insertAdjacentHTML('beforeend', `<em class="${x.net > 0 ? 'up' : 'dn'}">${x.net > 0 ? '+' : '-'}${fmt(Math.abs(x.net))}</em>`); }
   });
-  recapHold();
+  insets3();
 }
 function recapNote(icon, text) { const el = $('#recap'); if (!el || !el.classList.contains('on')) return; el.insertAdjacentHTML('beforeend', `<div class="in"><span class="tk">${Art.ui(icon)}</span><span>${esc(text)}</span></div>`); insets3(); recapHold(); }
 const recapHold = () => { clearTimeout(recapT); recapT = setTimeout(recapClose, 5200 / Math.min(prefs.speed, 2)); };
@@ -1700,13 +1718,13 @@ function next() {
   if (S.phase === 'deal' && S.proposal) { if (isHuman(S.proposal.to)) proposalSheet(); return; }
   if (S.phase === 'auction') {
     const b = H.aucBidder(S);
-    if (isBot(b)) { if (runsBots) botTimer = setTimeout(S.auc.in.some((x) => person(S, x)) ? () => act(H.botStep) : botsGo, 260 / (prefs.speed * BOT_X)); return; }
+    if (isBot(b)) { if (runsBots) botTimer = setTimeout(S.auc.in.some((x) => person(S, x)) ? () => act(H.botStep) : botsGo, 260 / prefs.speed); return; }
     if (isHuman(b)) auctionSheet();
     return;
   }
   if (S.phase === 'coe') {
     const b = H.coeBidder(S);
-    if (isBot(b)) { if (runsBots) botTimer = setTimeout(() => act(H.botStep), 300 / (prefs.speed * BOT_X)); return; }
+    if (isBot(b)) { if (runsBots) botTimer = setTimeout(() => act(H.botStep), 300 / prefs.speed); return; }
     if (isHuman(b)) coeSheet();
     return;
   }
@@ -3064,7 +3082,7 @@ function dailyResult() {
 
 // Anonymous play counts (GoatCounter, no cookies, no names). Only on the GitHub site.
 const STATS_ON = /(^|\.)github\.io$/.test(location.hostname) && !/[?&]nostats=1/.test(location.search);
-const APP_VER = '3.1.0';
+const APP_VER = '3.1.1';
 if (STATS_ON) {
   const g = document.createElement('script');
   g.async = true; g.src = 'https://gc.zgo.at/count.js';
@@ -3121,7 +3139,7 @@ function begin() {
   }
   Object.assign(CITY, { sig: '', lvl: {}, hold: false, towers: {} }); BUILT.clear();
   S.players.forEach((p) => { if (OLD_COLORS[p.color]) p.color = OLD_COLORS[p.color]; });
-  sync(); fastNow = false; recapClose();
+  sync(); MONT = null; recapClose();
   if (G3) enter3();
   buildBoard();
   if (G3) rest3(); else { renderAll(); placeAll(); }
@@ -4161,7 +4179,7 @@ async function guestMsg(m) {
     clearTimeout(botTimer);
     const id = runId; theirs = !isHuman(actorNow()); rushing = false; busy = true; clearTags(); renderActs();
     S = m.S;
-    try { if (m.t === 'mon') await montage(m.ev || [], m.was || { turn: 0 }); else await play(m.ev || []); } finally { if (id !== runId || !S) return; stageOff(); busy = false; rushing = false; sync(); renderAll(); placeAll(); next(); }
+    try { if (m.t === 'mon') await montage(m.ev || [], m.was || { turn: 0 }); else await play(m.ev || []); } finally { if (id !== runId || !S) return; stageOff(); busy = false; rushing = false; pace3(); sync(); renderAll(); placeAll(); next(); }
   } else if (m.t === 'st' && S) {
     if ($('.luck.spinning', modal)) closeModal(); // the host turned the spin down
     const was = busy; S = m.S; busy = false;

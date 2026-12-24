@@ -596,6 +596,13 @@ void main(){ vec3 d=normalize(p); float y=max(d.y,0.); vec3 c=mix(mix(hor,mid,sm
   });
   // the camera turns gently through the corners instead of whipping round them
   const yawAt = frames.map((f, i) => { const c = CORNERS.find((q) => Math.abs(q - i) === 1 || Math.abs(q + H.N - i) === 1); return c == null ? f.r : f.r + (near(f.r, frames[c].r) - f.r) * .4; });
+  // Interpolate the street heading through a hop, including the wrap at +/- pi.
+  const walkYaw = (p) => {
+    const to = yawAt[p.pos];
+    if (!p.walk || p.hopFrom == null) return to;
+    const from = yawAt[p.hopFrom];
+    return mix(from, near(from, to), p.hopProgress);
+  };
   // where a piece stands: on corners they line up on an arc behind the name sign, so the name is never covered
   function spot(i, k = 0, of = 1, out = V()) {
     const f = frames[i]; if (f.corner) { const u = of > 1 ? k - (of - 1) / 2 : 0, w = of > 3 ? .56 : .66; return out.set(f.x, TOP, f.z).addScaledVector(f.n, .2 - Math.abs(u) * .17).addScaledVector(f.t, u * w); }
@@ -988,11 +995,11 @@ void main(){ vec3 d=normalize(p); float y=max(d.y,0.); vec3 c=mix(mix(hor,mid,sm
   function seat(ms = 260) { const l = []; pieces.forEach((p) => { p.g.visible = !p.out; if (p.out) return; if (p.helm && p.pos !== 13 && !p.show) noHelmet(p); const m = group(p.pos), to = stand(p, m), a = p.g.position.clone(); if (p.stage || p.show) return; const id = p.mv = (p.mv || 0) + 1; p.walk = 0; if (!ms) { p.g.position.copy(to); p.g.rotation.y = rig.yaw + .1; p.air = 0; } else if (a.distanceTo(to) > .01) l.push(tween(ms, (e) => { if (p.mv !== id) return; p.g.position.lerpVectors(a, to, e); }, ease.soft)); }); return Promise.all(l); }
   function place(k, i) { const p = pieces[k]; if (!p || !frames[i]) return; p.pos = i; if (p.stage) unstage(); if (!p.out) seat(0); }
   async function hop(k, i, ms = 230, high = .55) {
-    const p = okP(k); if (!p || !frames[i]) return; if (p.stage) unstage(); if (p.helm) noHelmet(p); const a = p.g.position.clone(), to = spot(i), dir = Math.atan2(to.x - a.x, to.z - a.z), y0 = p.g.rotation.y, y1 = near(y0, dir), id = p.mv = (p.mv || 0) + 1; p.pos = i; p.walk = 1; p.still = 0; const far = rig.dist > 17, tc = p.tint = p.tint || C(p.color).multiplyScalar(1.25); let lt = 0;
-    await tween(ms, (e) => { if (p.mv !== id) return; if (!calm && e - lt > (far ? .16 : .24)) { lt = e; spark(_v.set(p.g.position.x, p.g.position.y + .22, p.g.position.z), V((rnd() - .5) * .2, .1, (rnd() - .5) * .2), tc, far ? .75 : .42, .3); } p.g.position.lerpVectors(a, to, e); p.g.position.y = mix(a.y, to.y, e) + 4 * e * (1 - e) * high; p.g.rotation.y = y0 + (y1 - y0) * Math.min(1, e * 2.2); p.air = Math.sin(e * PI); }, ease.lin); if (p.mv !== id) return; p.air = 0; p.walk = 0;
+    const p = okP(k); if (!p || !frames[i]) return; if (p.stage) unstage(); if (p.helm) noHelmet(p); const a = p.g.position.clone(), to = spot(i), dir = Math.atan2(to.x - a.x, to.z - a.z), y0 = p.g.rotation.y, y1 = near(y0, dir), id = p.mv = (p.mv || 0) + 1; p.hopFrom = p.pos; p.hopProgress = 0; p.pos = i; p.walk = 1; p.still = 0; const far = rig.dist > 17, tc = p.tint = p.tint || C(p.color).multiplyScalar(1.25); let lt = 0;
+    await tween(ms, (e) => { if (p.mv !== id) return; p.hopProgress = e; if (!calm && e - lt > (far ? .16 : .24)) { lt = e; spark(_v.set(p.g.position.x, p.g.position.y + .22, p.g.position.z), V((rnd() - .5) * .2, .1, (rnd() - .5) * .2), tc, far ? .75 : .42, .3); } p.g.position.lerpVectors(a, to, e); p.g.position.y = mix(a.y, to.y, e) + 4 * e * (1 - e) * high; p.g.rotation.y = y0 + (y1 - y0) * Math.min(1, e * 2.2); p.air = Math.sin(e * PI); }, ease.lin); if (p.mv !== id) return; p.hopFrom = null; p.air = 0; p.walk = 0;
     dust(to, far ? 4 : 6); step3(i, p.color, far); if (i === 0) payday3(); const t = tiles[i]; tween(260, (e) => { p.sq = Math.sin(e * PI) * (1 - e * .4); }, ease.lin); tween(360, (e) => { t.grp.position.y = t.dip = -Math.sin(e * PI) * .055; setBase(t); }, ease.lin);
   }
-  async function fly(k, i) { const p = okP(k); if (!p || !frames[i]) return; const a = p.g.position.clone(), to = spot(i), id = p.mv = (p.mv || 0) + 1, y0 = p.g.rotation.y, h = 2.6 + a.distanceTo(to) * .22; p.pos = i; p.walk = 1; dust(a, 12); let last = 0; await tween(1050, (e, q) => { if (p.mv !== id) return; p.g.position.lerpVectors(a, to, e); p.g.position.y = TOP + Math.sin(e * PI) * h; p.g.rotation.y = y0 + e * TAU * 2; p.air = Math.sin(e * PI) * 1.2; if (e - last > .03 && !calm) { last = e; spark(p.g.position.clone().add(V(0, .3, 0)), V((rnd() - .5) * .6, -.3, (rnd() - .5) * .6), C(rnd() < .5 ? '#ffd25a' : '#ffffff'), .7, .5); } }, ease.inOut); if (p.mv !== id) return; p.air = 0; p.walk = 0; dust(to, 16); ring3(to, '#ffd25a'); shakeAmt = Math.max(shakeAmt, .08); tween(300, (e) => { p.sq = Math.sin(e * PI) * 1.3; }, ease.lin); await seat(200); }
+  async function fly(k, i) { const p = okP(k); if (!p || !frames[i]) return; const a = p.g.position.clone(), to = spot(i), id = p.mv = (p.mv || 0) + 1, y0 = p.g.rotation.y, h = 2.6 + a.distanceTo(to) * .22; p.hopFrom = null; p.pos = i; p.walk = 1; dust(a, 12); let last = 0; await tween(1050, (e, q) => { if (p.mv !== id) return; p.g.position.lerpVectors(a, to, e); p.g.position.y = TOP + Math.sin(e * PI) * h; p.g.rotation.y = y0 + e * TAU * 2; p.air = Math.sin(e * PI) * 1.2; if (e - last > .03 && !calm) { last = e; spark(p.g.position.clone().add(V(0, .3, 0)), V((rnd() - .5) * .6, -.3, (rnd() - .5) * .6), C(rnd() < .5 ? '#ffd25a' : '#ffffff'), .7, .5); } }, ease.inOut); if (p.mv !== id) return; p.air = 0; p.walk = 0; dust(to, 16); ring3(to, '#ffd25a'); shakeAmt = Math.max(shakeAmt, .08); tween(300, (e) => { p.sq = Math.sin(e * PI) * 1.3; }, ease.lin); await seat(200); }
   let greet = 1.5; function greeting(dt) { greet -= dt; if (greet > 0 || calm) return; greet = 1.1 + rnd() * 1.4; const a = pieces.filter((p) => !p.out && !p.walk && !p.act); if (TOWN.on && a.length) { greet = 1.5 + rnd() * 1.3; const p = a[Math.floor(rnd() * a.length)]; if (rnd() < .45) p.wave = 1.5; else mood(p.k, 'happy'); return; } if (a.length < 2 || !a.every((p) => p.pos === a[0].pos)) return; const p = a[Math.floor(rnd() * a.length)]; if (rnd() < .5) p.wave = 1.3; else p.fx = { n: 'happy', t: 1.2 }; } // friends sharing a square wave to you
   function faceCam(k) { const p = okP(k); if (p) p.still = 1; }
   function step3(i, c, far) { if (calm) return; const m = { i, c: C(c), a: far ? .95 : .55, w: far ? .07 : .035, f: far ? .2 : .04, p: 0, raw: 1, k: far ? 1 : 0 }, a0 = m.a, f0 = m.f; layers.pulse.push(m); tween(far ? 1100 : 480, (e) => { m.a = a0 * (1 - e); m.f = f0 * (1 - e); }, ease.lin).then(() => { layers.pulse = layers.pulse.filter((q) => q !== m); }); }
@@ -1406,7 +1413,7 @@ BEAM.value += ((view.mode === 'finale' ? 0 : MO.on ? .3 : 1) - BEAM.value) * (1 
       const wide = W > HH * 1.05 || (v.vh < 285 && v.vw / v.vh > 1.4), FLAT = FLATS[wide ? 1 : 0]; PLAN.land = wide ? 1 : 0; const yaw = near(rig.yaw, (wide ? PI / 2 : 0) + uy), pit = clamp(1.3 + up, .3, 1.5); g.fov = 24; const w = vis(), at0 = fresh ? pit : rig.pit; fitPose(FLAT, yaw, pit, w.tx, w.ty, g); const k = clamp(g.d2 / g.d1, 1, w.vh / (wide ? 10.7 : 20.4) < 26 ? 1.36 : 1.24); const q = fresh ? 1 : Math.tan(rig.fov * PI / 360) / Math.tan(g.fov * PI / 360), k1 = fresh ? k : rig.k; fitPose(FLAT, fresh ? yaw : rig.yaw, at0, w.tx * q / k1, w.ty * q, g); g.k = k; g.yaw = yaw; g.pit = pit; g.dist *= view.near; g.t = .4; }
     else if (m === 'montage') { // bots on the move: down on the street with whoever is walking. A far-away player is a cut, like in a film, never a flight over the sea
       const l = (Array.isArray(view.ks) && view.ks.length ? view.ks : pieces.map((q, j) => j)).filter((j) => pieces[j] && !pieces[j].out), mv = l.filter((j) => pieces[j].walk || pieces[j].air); view.ft += dt; const f0 = pieces[view.foc]; if (l.length && (!f0 || f0.out || (mv.length && !mv.includes(view.foc) && view.ft > .9))) { const from = f0 ? f0.g.position : { x: rig.x, z: rig.z }, far = (j) => Math.hypot(pieces[j].g.position.x - from.x, pieces[j].g.position.z - from.z), pickL = mv.length ? mv : l, n = pickL.reduce((a, j) => (far(j) < far(a) ? j : a), pickL[0]); if (n !== view.foc) { if (far(n) > 4.2 || rig.dist > 15) fresh = true; view.foc = n; view.ft = 0; } }
-      const p = pieces[view.foc]; if (p) { const P = p.g.position; chase(g, P.x, TOP + .45 + Math.max(0, P.y - TOP) * .25, P.z, yawAt[p.pos] + .66 + uy, clamp(.3 + up, .14, 1.3), 1.6, 1.95, .58, 0, v); g.t = .3; } else fitPose(HULL, .6 + uy, .6, v.tx, v.ty, g); }
+      const p = pieces[view.foc]; if (p) { const P = p.g.position; chase(g, P.x, TOP + .45 + Math.max(0, P.y - TOP) * .25, P.z, walkYaw(p) + .66 + uy, clamp(.3 + up, .14, 1.3), 1.6, 1.95, .58, 0, v); g.t = .3; } else fitPose(HULL, .6 + uy, .6, v.tx, v.ty, g); }
     else if (m === 'mine') { // five seconds, low over the water along the streets this player owns, ending on the player. Two best sides at most, with a cut between them
       const F = view.fly || (view.fly = planFlight(view.k)), n = F.length, T5 = 5, u = clamp(view.t / T5), j = Math.min(n - 1, Math.floor(u * n)), q = F[j], e = u * n - j, w = ease.inOut(clamp(e)); if (view.leg !== j) { view.leg = j; fresh = true; } const f = q.f, c = mix(q.a, q.b, w * .92 + e * .08), tx = f.x + f.t.x * (c - q.c), tz = f.z + f.t.z * (c - q.c), dir = q.b >= q.a ? 1 : -1; g.fov = narrow() ? lensFov : 44; const h = q.h * .42, v2 = vis(), wide = Math.max(2.0, q.h * .62 * v2.tx / v2.ty * 1.25);
       chase(g, tx + f.n.x * -.3, TOP + h, tz + f.n.z * -.3, f.r - dir * mix(.62, .2, w) + uy, clamp(mix(.12, .2, w) + up, .05, 1.2), wide * mix(1.12, .92, w), 0, .56, 0, v2); g.t = .22; }
@@ -1416,20 +1423,40 @@ BEAM.value += ((view.mode === 'finale' ? 0 : MO.on ? .3 : 1) - BEAM.value) * (1 
     else if (m === 'moment') { MO.t += dt; g.fov = 34; if (MO.cam) MO.cam(g, vis(), dt); }
     else if (m === 'finale' && STAGE.on) { const yaw = STAGE.yaw + uy + Math.sin(view.t * .3) * .2; chase(g, STAGE.x, STAGE.y + .95, STAGE.z, yaw, clamp(.05 + up, .02, 1.2), 1.12, 1.04, .53, 0, v); g.t = .6; }
     else {
-      const p = pieces[view.k], f = m === 'tile' ? frames[view.i] || frames[0] : frames[p ? p.pos : 0], i = f.i, P = m === 'tile' || !p ? null : p.g.position, yw = yawAt[i];
+      const p = pieces[view.k], f = m === 'tile' ? frames[view.i] || frames[0] : frames[p ? p.pos : 0], i = f.i, P = m === 'tile' || !p ? null : p.g.position, yw = P ? walkYaw(p) : yawAt[i];
       if (m === 'tile') { const h = Math.max(1.05, heights[i] - TOP + .35), w = f.corner ? 1.35 : .92, pts = []; for (const a of [-1, 1]) { pts.push([f.x + f.t.x * a * w + f.n.x * 1.25, TOP, f.z + f.t.z * a * w + f.n.z * 1.25], [f.x + f.t.x * a * w * .8 - f.n.x * 1.1, TOP + h, f.z + f.t.z * a * w * .8 - f.n.z * 1.1], [f.x + f.t.x * a * w * .8 - f.n.x * .2, TOP + h, f.z + f.t.z * a * w * .8 - f.n.z * .2]); } fitPose(pts, yw + .36 + uy + (calm ? 0 : Math.sin(clock * .35) * .07), clamp(.42 + up, .1, 1.4), v.tx, v.ty, g); g.dist = Math.max(6.4, g.dist * 1.06) * view.near; g.t = .4; }
       else {
         // [angle above, turn behind the piece, half width, half height, down, across]
         const [a, off, w, h, down, side] = m === 'wide' ? [.52, .72, 2.35, 2.75, .62, -.02] : m === 'close' ? [.38, .95, 1.55, 1.8, .62, 0] : [mix(.46, .395, step(.1, .4, cur.night)), .82, 1.95, 2.35, .62, 0];
-        let px = P ? P.x : f.x, pz2 = P ? P.z : f.z, w2 = w; if (P && !p.walk && !p.air) { const G4 = group(p.pos); if (G4.length > 1) { let ax = 0, az = 0, sp = 0; G4.forEach((q) => { ax += q.g.position.x; az += q.g.position.z; }); ax /= G4.length; az /= G4.length; G4.forEach((q) => { sp = Math.max(sp, Math.abs((q.g.position.x - ax) * f.t.x + (q.g.position.z - az) * f.t.z)); }); if (Math.hypot(ax - px, az - pz2) < 1.6) { px = ax; pz2 = az; w2 = Math.max(w, sp + .62); } } } const py = TOP + .42 + (P ? Math.max(0, P.y - TOP) * .3 : 0); chase(g, px, py, pz2, yw + off * (f.corner ? .2 : 1) + uy, clamp(a + up, .16, 1.4), w2, h, down, side, v); g.t = m === 'close' ? .38 : .36;
+        let px = P ? P.x : f.x, pz2 = P ? P.z : f.z, w2 = w; if (P && !p.walk && !p.air) { const G4 = group(p.pos); if (G4.length > 1) { let ax = 0, az = 0, sp = 0; G4.forEach((q) => { ax += q.g.position.x; az += q.g.position.z; }); ax /= G4.length; az /= G4.length; G4.forEach((q) => { sp = Math.max(sp, Math.abs((q.g.position.x - ax) * f.t.x + (q.g.position.z - az) * f.t.z)); }); if (Math.hypot(ax - px, az - pz2) < 1.6) { px = ax; pz2 = az; w2 = Math.max(w, sp + .62); } } } const py = TOP + .42 + (P ? Math.max(0, P.y - TOP) * .3 : 0); chase(g, px, py, pz2, yw + off + uy, clamp(a + up, .16, 1.4), w2, h, down, side, v); g.t = m === 'close' ? .38 : .36;
       }
     }
   }
+  // Keep a full frame budget through a gesture, automatic pan and the settling frames.
+  let panTime = 0;
+  const panning = () => drag.on || panTime > 0;
   function camera(dt) {
+    const manual = (drag.on && (drag.far >= 10 || touches.size > 1)) || drag.tail > 0;
+    if (drag.tail > 0) drag.tail -= dt;
+    panTime = Math.max(0, panTime - dt);
     aim(dt); const g = goal, gy = near(rig.yaw, g.yaw), v = vis(), inset = ins2; planStep(dt); if (fresh || (MO.on && MO.star)) { fresh = false; ['x', 'y', 'z', 'pit', 'dist', 'fov', 'k'].forEach((q) => { rig[q] = g[q]; rig.v[q] = 0; }); rig.yaw = g.yaw; rig.v.yaw = 0; rig.ox = W / 2 - inset.left - v.vw / 2; rig.oy = HH / 2 - inset.top - v.vh / 2; }
     else { { const k = view.mode === 'montage' ? view.foc : ['follow', 'wide', 'close'].includes(view.mode) ? view.k : -1, q = pieces[k]; if (q && !q.stage) { const c = q.g.position; if (q.seen && (q.walk || q.air) && dt > 0) { const w = view.mode === 'montage' ? .95 : .5, dx = c.x - q.seen.x, dz = c.z - q.seen.z; if (Math.hypot(dx, dz) < 1.6) { rig.x += dx * w; rig.z += dz * w; } } (q.seen || (q.seen = V())).copy(c); } } // the camera walks along instead of running after
       // long moves swing up and over the city instead of ploughing through it
-      const far = Math.hypot(rig.x - g.x, rig.z - g.z) / 9 + Math.abs(gy - rig.yaw) / 3.4, lift = step(.3, 1.3, far), t = g.t * (1 + lift * .7); damp('x', g.x, t, dt); damp('y', g.y, t, dt); damp('z', g.z, t, dt); damp('yaw', gy, t * 1.35, dt); damp('pit', mix(g.pit, Math.max(g.pit, 1.0), lift), t, dt); damp('dist', g.dist * (1 + (PLAN.a ? 0 : lift * .3)), PLAN.a ? t * .5 : t, dt); damp('fov', g.fov, t, dt); damp('k', g.k, t, dt); damp('ox', W / 2 - inset.left - v.vw / 2, .3, dt); damp('oy', HH / 2 - inset.top - v.vh / 2, .3, dt);
+      const far = Math.hypot(rig.x - g.x, rig.z - g.z) / 9 + Math.abs(gy - rig.yaw) / 3.4;
+      const lift = manual ? 0 : step(.3, 1.3, far), t = g.t * (1 + lift * .7);
+      const walking = view.mode === 'montage' || (pieces[view.k] && pieces[view.k].walk);
+      // Use a short spring under the finger. Keep the cinematic easing for long transfers.
+      const angleTime = manual ? .045 : walking ? .22 : t * 1.35;
+      damp('x', g.x, t, dt); damp('y', g.y, t, dt); damp('z', g.z, t, dt);
+      damp('yaw', gy, angleTime, dt);
+      damp('pit', mix(g.pit, Math.max(g.pit, 1.0), lift), manual ? .045 : t, dt);
+      damp('dist', g.dist * (1 + (PLAN.a ? 0 : lift * .3)), manual ? .09 : PLAN.a ? t * .5 : t, dt);
+      damp('fov', g.fov, t, dt); damp('k', g.k, t, dt);
+      damp('ox', W / 2 - inset.left - v.vw / 2, .3, dt); damp('oy', HH / 2 - inset.top - v.vh / 2, .3, dt);
+      const v0 = rig.v;
+      if (manual || Math.abs(v0.yaw) > .08 || Math.abs(v0.pit) > .08 ||
+          Math.abs(v0.x) + Math.abs(v0.z) + Math.abs(v0.dist) > .6 ||
+          Math.abs(v0.ox) + Math.abs(v0.oy) > 30) panTime = .16;
     }
     U.uCalm.value = .25 + .5 * step(.55, .95, rig.pit) * (1 - .8 * PLAN.a); cam.fov = rig.fov; cam.updateProjectionMatrix(); PXR.value = HH * pr / 2 / Math.tan(cam.fov * PI / 360); { const c = cur.fog, n0 = Math.max(c[0], rig.dist + 12), n1 = n0 + c[1] - c[0]; scene.fog.near = n0; scene.fog.far = n1; W3.fog.value.set(n0, n1); }
     const cp = Math.cos(rig.pit), p = cam.position; cl.set(rig.x, rig.y, rig.z); p.set(rig.x + Math.sin(rig.yaw) * cp * rig.dist, rig.y + Math.sin(rig.pit) * rig.dist, rig.z + Math.cos(rig.yaw) * cp * rig.dist); if (p.y < .55) p.y = .55;
@@ -1449,7 +1476,7 @@ BEAM.value += ((view.mode === 'finale' ? 0 : MO.on ? .3 : 1) - BEAM.value) * (1 
   }
   const touches = new Map(); let pinch = 0;
   function input() {
-    const on = (n, f) => canvas.addEventListener(n, f), end = (e) => { touches.delete(e.pointerId); if (!touches.size) { drag.on = false; view.idle = 0; } pinch = 0; };
+    const on = (n, f) => canvas.addEventListener(n, f), end = (e) => { touches.delete(e.pointerId); if (!touches.size) { if (drag.on && drag.far >= 10) drag.tail = .18; drag.on = false; view.idle = 0; } pinch = 0; };
     on('pointerdown', (e) => { if (GUEST) return; touches.set(e.pointerId, e); drag.on = true; drag.x = drag.x0 = e.clientX; drag.y = drag.y0 = e.clientY; drag.far = touches.size > 1 ? 99 : 0; drag.at = performance.now(); try { canvas.setPointerCapture(e.pointerId); } catch (x) { /* fine */ } });
     on('pointermove', (e) => { if (!drag.on || !touches.has(e.pointerId)) return; touches.set(e.pointerId, e); if (touches.size > 1) { const [a, b] = [...touches.values()], d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); if (pinch) view.near = clamp(view.near * pinch / Math.max(1, d), .55, 1.5); pinch = d; return; } drag.far = Math.max(drag.far, Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0)); if (drag.far < 10) { drag.x = e.clientX; drag.y = e.clientY; return; } view.yaw -= (e.clientX - drag.x) * .0058; view.pitch = clamp(view.pitch + (e.clientY - drag.y) * .004, -.6, .8); view.idle = 0; drag.x = e.clientX; drag.y = e.clientY; });
     on('pointerup', (e) => { const t = drag.on && drag.far < 10 && performance.now() - drag.at < 350 && touches.size === 1; end(e); if (t) tap(e.clientX, e.clientY); }); on('pointercancel', end); on('lostpointercapture', end); on('wheel', (e) => { if (GUEST) return; view.near = clamp(view.near * (1 + Math.sign(e.deltaY) * .06), .55, 1.5); });
@@ -1655,13 +1682,17 @@ BEAM.value += ((view.mode === 'finale' ? 0 : MO.on ? .3 : 1) - BEAM.value) * (1 
   }
   function extras() { if (!live) return; const x = Q.L ? Q.L.extra : 1; [live.pb, live.ph, live.birds].forEach((m) => { if (!m) return; if (m.userData.all == null) m.userData.all = m.count; m.count = Math.ceil(m.userData.all * x); }); if (live.air) live.air.visible = x > .3; }
   function pace(ms, now) { // called for every picture drawn at full speed
-    if (ms > 130 || (typeof document !== 'undefined' && document.hidden)) { Q.n = Q.sum = 0; return; } Q.sum += ms; if (++Q.n < 45) return; const a = Q.sum / Q.n; Q.n = Q.sum = 0; if (now < Q.hold) return;
+    if (ms > 500 || (typeof document !== 'undefined' && document.hidden)) { Q.n = Q.sum = 0; return; }
+    // React to sustained drops during the first pan, without treating one hitch as a slow device.
+    Q.sum += Math.min(ms, 80); ++Q.n;
+    if (Q.n < 45 && !(Q.n >= 12 && Q.sum / Q.n > 25)) return;
+    const a = Q.sum / Q.n; Q.n = Q.sum = 0; if (now < Q.hold) return;
     if (a > 17.7) { Q.good = 0; if (++Q.bad < 2 && a < 21) return; Q.bad = 0; if (now - Q.up < 9000) Q.wait = Math.min(Q.wait * 2.5, 120000); if (Q.lv < STEPS.length - 1) { setLevel(Q.lv + (a > 30 ? 2 : 1)); } return; }
     Q.bad = 0; Q.good += a * 45; if (Q.good > 7000 && Q.saved !== Q.lv) { Q.saved = Q.lv; remember(); } // only a level that held for seven seconds is worth remembering
-    if (Q.good > Q.wait && Q.lv > 0) { Q.good = 0; Q.up = now; setLevel(Q.lv - 1); }
+    if (Q.good > Q.wait && Q.lv > 0 && !panning()) { Q.good = 0; Q.up = now; setLevel(Q.lv - 1); }
   }
   // how many pictures a second make sense right now: 60; 30 behind a sheet; 20 when nothing moves there either
-  const wantFps = () => (GUEST || shop || !sheetUp() ? 60 : stirring() ? 30 : 20);
+  const wantFps = () => (GUEST || shop || panning() || !sheetUp() ? 60 : stirring() ? 30 : 20);
   // ---------- themes, dice and outfits: what the shop sells ----------
   function setTheme(id) {
     if (!THEMES[id] || id === themeId) return; themeId = id; theme = THEMES[id]; paintAtlas(); if (world) { dump(world); world = null; live = null; } for (const k in envs) { envs[k].dispose(); delete envs[k]; }
@@ -1688,7 +1719,14 @@ BEAM.value += ((view.mode === 'finale' ? 0 : MO.on ? .3 : 1) - BEAM.value) * (1 
   let last = 0, rafWas = 0;
   function loop(now) {
     requestAnimationFrame(loop); if (window.__still) return; const gap = now - last; if (rafWas) { const d = now - rafWas; Q.raf = d < Q.raf ? d : Q.raf + (Math.min(d, 17) - Q.raf) * .01; } rafWas = now; const fps3 = wantFps(); if (fps3 < 60 ? gap < 1000 / fps3 - 4 : Q.raf < 9.5 && gap < 13.5) return; // never faster than 60, even on 120 Hz screens
-    const ms = Math.min(260, gap || 16); last = now; const c0 = performance.now(); tick(ms); if (window.__nodraw || off || lost) return; if ((seen & 31) === 0 && (canvas.clientWidth !== W || canvas.clientHeight !== HH) && canvas.clientWidth) size(); lazy = seen % (stirring() ? Q.L.move : Q.L.rest) !== 0; seen++; draw(); note(now); Q.cpu += (performance.now() - c0 - Q.cpu) * .06; if (fps3 === 60 && seen > 90) pace(gap, now); else { Q.n = Q.sum = 0; }
+    const ms = Math.min(260, gap || 16); last = now; const c0 = performance.now();
+    tick(ms); if (window.__nodraw || off || lost) return;
+    if ((seen & 31) === 0 && (canvas.clientWidth !== W || canvas.clientHeight !== HH) && canvas.clientWidth) size();
+    // The sun's shadow map is in world space. Camera motion alone doesn't invalidate it.
+    const period = stirring() ? Q.L.move : Q.L.rest;
+    lazy = !!sun.shadow.map && seen % (panning() ? Math.max(period, 3) : period) !== 0;
+    seen++; draw(); note(now); Q.cpu += (performance.now() - c0 - Q.cpu) * .06;
+    if (fps3 === 60 && seen > 12) pace(gap, now); else { Q.n = Q.sum = 0; }
   }
   function init(cvs, o) {
     cbs = o || {}; canvas = cvs; R = new T.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false }); if (!R.getContext()) throw new Error('no context'); R.info.autoReset = false; R.shadowMap.enabled = true; R.shadowMap.type = T.PCFSoftShadowMap; R.toneMapping = T.ACESFilmicToneMapping;
