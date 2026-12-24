@@ -287,3 +287,32 @@ var Art = (() => {
   const newsPic = (k) => { const f = typeof k === 'number' ? NEWS_PIC[k] : WILD_PIC[k]; return f ? `<svg viewBox="0 0 64 64" aria-hidden="true"><g stroke="${IK}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">${f()}</g></svg>` : svg(ICON.news()); };
   return { TOKENS, building, token, sqIcon, luck, city, SKIES, die, ICON, svg, ui, UI, face, FACES, look, stamp, newsPic };
 })();
+
+// The Asian koel ('uwu bird'), male song. Rebuilt note by note from the sound charts of three wild birds in Singapore:
+// level at about 1.09 kHz, a swell up to 1.35 kHz, then it falls away to 0.9 kHz. The 5th and 7th overtones give it the reedy edge.
+// Every call in a series starts about 3% higher and louder, and the gaps get shorter.
+var KoelCall = (() => {
+  const PITCH = [[0, 1.012], [.02, 1.0], [.06, .993], [.12, 1.003], [.17, 1.014], [.209, 1.034], [.246, 1.066], [.283, 1.115], [.32, 1.175], [.347, 1.212], [.375, 1.238], [.398, 1.24], [.421, 1.226], [.439, 1.188], [.458, 1.13], [.476, 1.072], [.504, 1.03], [.527, .975], [.55, .925], [.577, .882], [.614, .845], [.66, .815]];
+  const LOUD = [[0,0], [.012, .24], [.05, .3], [.12, .31], [.165, .26], [.19, .1], [.211, .3], [.246, .42], [.292, .62], [.329, .92], [.356, .86], [.384, 1], [.412, .97], [.435, .8], [.467, .56], [.504, .36], [.55, .22], [.596, .1], [.642, .03], [.678,0]];
+  const OVER = [[1, 1, 1], [2, .045, .07], [3, .022, .035], [4, .012, .055], [5, .1, .17], [6, .012, .03], [7, .055, .06], [8, .012, .02], [9, .025, .02], [10, .01, .016], [11, .016, .012]]; // overtone, strength at the start, strength at the top
+  const at = (a, t) => { let i = 1; while (i < a.length - 1 && a[i][0] < t) i++; const p = a[i - 1], q = a[i], u = Math.max(0, Math.min(1, (t - p[0]) / (q[0] - p[0]))); return p[1] + (q[1] - p[1]) * u; };
+  const GAPS = [1.9, 1.75, 1.6, 1.45, 1.3, 1.2], BASE = 1085, LEN = .72, kept = {};
+  // one call as plain samples: n = 1 to 7, its place in the series
+  function data(rate, n = 1) {
+    const key = rate + ':' + n; if (kept[key]) return kept[key];
+    const N = Math.ceil(LEN * rate), w = new Float32Array(N), f0 = BASE * Math.pow(1.029, n - 1), keen = .75 + n * .07; let ph = 0, r = 7 + n, j1 = 0, j2 = 0, b1 = 0, b2 = 0, top = 1e-6;
+    const rnd = () => { r = (r * 16807) % 2147483647; return r / 1073741823.5 - 1; };
+    for (let i = 0; i < N; i++) {
+      const t = i / rate; j1 += (rnd() - j1) * (90 / rate); j2 += (rnd() - j2) * (260 / rate); // the small unsteadiness of a living throat
+      const f = f0 * at(PITCH, t) * (1 + j1 * .11), loud = at(LOUD, t) * (1 + j2 * .9), up = Math.max(0, Math.min(1, (t - .18) / .18)); ph += f / rate; if (ph > 1e6) ph -= 1e6;
+      let s = 0; for (let k = 0; k < OVER.length; k++) { const o = OVER[k]; if (f * o[0] > rate * .46) break; s += Math.sin(6.283185307 * ph * o[0] + o[0] * o[0] * .7) * (o[1] + (o[2] - o[1]) * up) * (k ? keen : 1); }
+      const x = rnd(), g = 2 * Math.sin(3.14159265 * Math.min(.24, f / rate)); b2 += g * b1; b1 += g * (x - b2 - b1 * .22); // breath, tuned to the note
+      w[i] = (s + b1 * .035) * loud; top = Math.max(top, Math.abs(w[i]));
+    }
+    // it calls between blocks of flats: a soft early answer from the walls
+    const wet = new Float32Array(w); [[.031, .16], [.057, .11], [.093, .075], [.141, .045]].forEach(([d, v]) => { const o = Math.round(d * rate); for (let i = o; i < N; i++) wet[i] += w[i - o] * v; });
+    const fade = Math.round(.03 * rate); for (let i = 0; i < N; i++) wet[i] = wet[i] / top * .8 * Math.min(1, (N - i) / fade);
+    return (kept[key] = wet);
+  }
+  return { data, GAPS, LEN };
+})();

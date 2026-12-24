@@ -202,17 +202,10 @@ const Snd = (() => {
     // drumroll building up, then a cymbal crash
     drumroll(len = 1.6) { let t = 0, n = 0; while (t < len) { const g = 0.05 + (t / len) * 0.25; hiss({ at: t, d: 0.03, v: g, f: 1200, q: 0.9, rv: 0.2 }); thump(110, { at: t, d: 0.04, v: g * 0.6 }); t += Math.max(0.028, 0.07 - t * 0.03); n++; } hiss({ at: len + 0.05, d: 1.2, v: 0.35, f: 6000, q: 0.5, type: 'highpass', rv: 0.9 }); thump(80, { at: len + 0.05, d: 0.4, v: 0.4 }); },
     reveal() { bell(784, { d: 0.25, v: 0.08, type: 'triangle', rv: 0.5 }); },
-    // the uwu bird: a short 'ku', then an 'OO' that glides up. Each call a little higher, louder and more urgent (level 1 to 7).
+    // the uwu bird, as measured from real ones (KoelCall in art.js). Call 1 to 7 of a series: each a little higher and louder.
     koel(level = 1) {
-      if (!ok()) return; const n = Math.max(1, Math.min(7, level)), up = 1 + (n - 1) * 0.035, v = 0.028 + n * 0.011, t = ctx.currentTime + 0.01;
-      const note = (at, d, a, b, vol) => {
-        const o = ctx.createOscillator(), h = ctx.createOscillator(), hg = ctx.createGain(), g = ctx.createGain(), s = t + at; h.frequency.setValueAtTime(a * 2, s); hg.gain.value = 0.05;
-        o.frequency.setValueAtTime(a, s); o.frequency.setValueAtTime(a, s + d * 0.18); o.frequency.exponentialRampToValueAtTime(b, s + d * 0.86); h.frequency.exponentialRampToValueAtTime(b * 2, s + d * 0.86);
-        g.gain.setValueAtTime(0.0001, s); g.gain.exponentialRampToValueAtTime(vol, s + Math.min(0.05, d * 0.3)); g.gain.setValueAtTime(vol, s + d * 0.72); g.gain.exponentialRampToValueAtTime(0.0001, s + d);
-        o.connect(g); h.connect(hg).connect(g); send(g, 0.9); o.start(s); h.start(s); o.stop(s + d + 0.03); h.stop(s + d + 0.03);
-        hiss({ at: at + 0.01, d: d * 0.9, v: vol * 0.35, f: a, sweep: b - a, q: 9, rv: 0.5 });
-      };
-      note(0, 0.13, 900 * up, 960 * up, v * 0.7); note(0.19, 0.44 - n * 0.012, 980 * up, 1500 * up, v);
+      if (!ok()) return; const n = Math.max(1, Math.min(7, Math.round(level)));
+      try { const d = KoelCall.data(ctx.sampleRate, n), b = ctx.createBuffer(1, d.length, ctx.sampleRate), q = ctx.createBufferSource(), g = ctx.createGain(); b.getChannelData(0).set(d); q.buffer = b; g.gain.value = 0.07 + n * 0.028; q.connect(g); send(g, 0.55); q.start(ctx.currentTime + 0.01); } catch (e) { /* no sound, no bird */ }
     },
     audio: () => (ok() ? { ctx, out } : null), // mini games play through the same speaker chain
     click() { bell(1400, { d: 0.05, v: 0.05, partials: [], rv: 0 }); },
@@ -2709,7 +2702,7 @@ function gameOver() {
       box.classList.add('done');
       Snd.huat(); if (G3) FX3(8);
       FX.burst(innerWidth * 0.3, innerHeight * 0.4, 50, 'confetti'); FX.burst(innerWidth * 0.7, innerHeight * 0.4, 50, 'confetti');
-      if (isHuman(S.winner)) { FX.fireworks(7); if (worn().outfit === 'koel') [3, 5, 7].forEach((l, k) => setTimeout(() => Snd.koel(l), 900 + k * 750)); }
+      if (isHuman(S.winner)) { FX.fireworks(7); if (worn().outfit === 'koel') [3, 5, 7].forEach((l, k) => setTimeout(() => Snd.koel(l), 900 + k * 1000)); }
       if (!isHuman(S.winner)) botSay(S.winner, 'boss', true);
     }, roll * 1000 + 80);
   });
@@ -3606,10 +3599,10 @@ let dawnAt = 0;
 function koelMorning() {
   if (!G3 || !S || S.turns || S.dawn) return; S.dawn = 1; dawnAt = Date.now(); c3('koel', 'dawn');
   if (!koelOn()) { setTimeout(() => c3('koel', 6), 1700); return; } toast('5.30am. uwu… uwu… uWU!'); clearTimeout(toastT); toastT = setTimeout(() => $('#toast').classList.remove('on'), 2700);
-  [[1, 1], [2, 3], [4, 6]].forEach(([l, city], k) => setTimeout(() => { if (S && !document.hidden) { Snd.koel(l); c3('koel', city); } }, 150 + k * 800)); // the third call wakes everybody
+  [[2, 1], [4, 3], [6, 6]].forEach(([l, city], k) => setTimeout(() => { if (S && !document.hidden) { Snd.koel(l); c3('koel', city); } }, 150 + k * 1000)); // the third call wakes everybody
 }
-// Your turn and nothing happens: after 12 seconds it starts, every 6 seconds louder, 7 times. Any touch stops it.
-const KOEL_SAY = ['uwu?', 'uwu? uwu?', 'uWU! Your turn.', 'uwu… uWU!', 'uWU! uWU! Eh, your turn lah.', 'uWU!! uWU!!', 'uwu? uwu? uWU!! Your turn lah!'];
+// Your turn and nothing happens: after 12 seconds it sings its whole series, 7 calls, each higher and louder, the gaps shorter. Any touch stops it.
+const KOEL_SAY = ['uwu', 'uwu', 'uwu?', 'uWU?', 'uWU! Your turn.', 'uWU! Your turn.', 'UWU!! Your turn lah!'];
 let koelAt = Date.now(), koelN = 0;
 const koelRest = () => { koelAt = Date.now(); if (koelN) { koelN = 0; const el = $('#toast'); if (el && el.dataset.k) { el.classList.remove('on'); delete el.dataset.k; } } };
 ['pointerdown', 'keydown', 'wheel'].forEach((t) => addEventListener(t, koelRest, { capture: true, passive: true }));
@@ -3620,8 +3613,11 @@ function koelLook() {
   perfLook();
   const mine = G3 && S && !busy && S.phase !== 'over' && !document.hidden && !photo && !mgOn && !bodyC.contains('home') && isHuman(actorNow()) && !$('.howto,.rules,.togs,.stand,.tradeSheet,.mgI,.mgR', modal);
   if (!mine) { koelAt = Date.now(); koelN = 0; return; }
-  if (!koelOn() || koelN >= 7 || Date.now() - koelAt < 12000 + koelN * 6000) return;
-  koelN++; Snd.koel(koelN); c3('koel', koelN); toast(KOEL_SAY[koelN - 1]); $('#toast').dataset.k = 1;
+  if (koelOn() && !koelN && Date.now() - koelAt >= 12000) koelSing(1);
+}
+function koelSing(n) {
+  koelN = n; Snd.koel(n); c3('koel', n); toast(KOEL_SAY[n - 1]); $('#toast').dataset.k = 1;
+  if (n < 7) setTimeout(() => { if (koelN === n) koelSing(n + 1); }, KoelCall.GAPS[n - 1] * 1000);
 }
 // Tap the bird: one step louder each time. The seventh time everybody has had enough.
 let tapN = 0, tapT = 0;

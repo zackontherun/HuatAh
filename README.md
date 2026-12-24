@@ -14,6 +14,15 @@ Tick **Steady rent** in Custom Game for a 10- or 25-round game. Leave it off for
 
 Each round ends with a bank payment to every player for their unmortgaged homes. The payment is based on list price, rounded to the nearest $10k per home. A single property earns 1%, a complete set earns 2%, one to four storeys earn 3–6%, and a tower earns 8%. Buildings of three storeys or more charge about 35% less landing rent. News and Huat Hour (the last 3 rounds, 1.5x) affect landing rent only.
 
+## What's new in 3.1
+
+- **The uwu bird.** The Asian koel opens every game at first light and calls when you take too long on your turn. Its call is synthesised in the game, following the pitch and timing on public sound charts of wild koels in Singapore. You can switch the alarm off in the menu. Keep tapping the bird and see what happens.
+- **A fairer start.** Bots no longer finish a set by trading with each other before round 4, and from then on you can match the price and take the place yourself.
+- **Honest recaps.** Every line says who paid whom, with the change in cash.
+- **Much lighter on phones.** The city adjusts its detail to keep running smoothly.
+- **Big moments, better framed,** street-level bot turns, buildings that grow with your sets, crisp nights, and a flight over your own streets before the results.
+- **New to earn:** army, lion dance and kopitiam uncle outfits, with real pictures in the Collection.
+
 ## What's new in 3.0
 
 - **The board is a 3D city now.** Every buy, storey and tower goes up in front of you, from morning light to a neon night.
