@@ -25,9 +25,14 @@ let L = { cs: 42, cw: 42, ch: 42, land: true };
 // Anything that touches a person, plus news and big moments, keeps normal speed.
 const BOT_X = 2.5;
 let fastNow = false;
-const W = (ms) => sleep(ms / (prefs.speed * (fastNow ? BOT_X : 1)));
+// Every pause in a show goes through nap(), so one tap can cut the rest of the show short.
+const naps = new Set();
+let runId = 0; // goes up when a game starts or ends, so a show left over from the last one stops itself
+let rushing = false, theirs = false; // rushing: the player tapped to skip. theirs: the show is someone else's turn.
+const nap = (ms) => new Promise((ok) => { const x = { end: () => { clearTimeout(x.t); naps.delete(x); ok(); } }; x.t = setTimeout(x.end, rushing ? Math.min(ms, 40) : ms); naps.add(x); });
+const W = (ms) => nap(ms / (prefs.speed * (fastNow ? BOT_X : 1)));
 // Text people need to read stays up at least `min` real ms, even at 4x.
-const Wread = (ms, min) => sleep(Math.max(ms / (prefs.speed * (fastNow ? BOT_X : 1)), min));
+const Wread = (ms, min) => nap(Math.max(ms / (prefs.speed * (fastNow ? BOT_X : 1)), min));
 const SLOW_EV = new Set(['news', 'rumour', 'wild', 'gamble', 'gambleResult', 'set', 'finalRound', 'card', 'angpick', 'proposal', 'over', 'bankrupt', 'useItem', 'shield', 'auction', 'aucEnd', 'sab', 'sabGet', 'stall', 'choice', 'rentOff', 'fourDraw']);
 function routine(e) {
   if (!S || isHuman(S.turn) || SLOW_EV.has(e.t) || e.t === 'move' || (e.t === 'dice' && e.risk)) return false;
@@ -134,7 +139,11 @@ const Snd = (() => {
     og.gain.setValueAtTime(0.0001, t); og.gain.exponentialRampToValueAtTime(0.35, t + 0.002); og.gain.exponentialRampToValueAtTime(0.0001, t + 0.06);
     o.connect(og).connect(bus); o.start(t); o.stop(t + 0.08);
   }
-  const coinRing = (at = 0, v = 0.09) => { bell(1975, { at, d: 0.35, v, partials: [[1.5, 0.4], [2.7, 0.15]], rv: 0.6 }); bell(2637, { at: at + 0.07, d: 0.55, v: v * 0.9, partials: [[1.5, 0.3]], rv: 0.7 }); };
+  // a coin put down on a kopitiam table: a warm wooden knock, then a small brass ring that falls away
+  const coinRing = (at = 0, v = 0.09) => {
+    const p = 0.95 + Math.random() * 0.1; thump(230 * p, { at, d: 0.055, v: v * 2.6 }); hiss({ at, d: 0.016, v: v * 1.3, f: 1150 * p, q: 3.5, rv: 0.15 });
+    bell(1390 * p, { at: at + 0.012, d: 0.26, v: v * 0.62, partials: [[2.74, 0.34], [5.38, 0.13]], bend: -110, rv: 0.5 }); bell(1010 * p, { at: at + 0.085, d: 0.42, v: v * 0.5, partials: [[2.74, 0.22]], bend: -60, rv: 0.6 });
+  };
   return {
     // dice tumbling on a wooden table: uneven clacks that slow down, then a settle knock
     // real dice: shaken in the hand (dice knock each other), thrown, then each die bounces with shrinking gaps and rolls to a stop
@@ -185,6 +194,7 @@ const Snd = (() => {
     // drumroll building up, then a cymbal crash
     drumroll(len = 1.6) { let t = 0, n = 0; while (t < len) { const g = 0.05 + (t / len) * 0.25; hiss({ at: t, d: 0.03, v: g, f: 1200, q: 0.9, rv: 0.2 }); thump(110, { at: t, d: 0.04, v: g * 0.6 }); t += Math.max(0.028, 0.07 - t * 0.03); n++; } hiss({ at: len + 0.05, d: 1.2, v: 0.35, f: 6000, q: 0.5, type: 'highpass', rv: 0.9 }); thump(80, { at: len + 0.05, d: 0.4, v: 0.4 }); },
     reveal() { bell(784, { d: 0.25, v: 0.08, type: 'triangle', rv: 0.5 }); },
+    audio: () => (ok() ? { ctx, out } : null), // mini games play through the same speaker chain
     click() { bell(1400, { d: 0.05, v: 0.05, partials: [], rv: 0 }); },
   };
 })();
@@ -199,6 +209,7 @@ const FX = (() => {
   addEventListener('resize', size); size();
   function burst(x, y, n = 40, kind = 'coin') {
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (G3 && kind === 'coin') { if (!modal.classList.contains('show')) { const k = actorNow(); if (k >= 0) c3('pay', null, k, Math.min(40, n / 2)); return; } kind = 'confetti'; }
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2, v = 3 + Math.random() * 7;
       parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 6, r: 4 + Math.random() * 5, life: 60 + Math.random() * 40, rot: Math.random() * 6, kind, c: kind === 'confetti' ? ['#ffcc33', '#e23b3b', '#4fb3d9', '#9cf07a', '#fff'][i % 5] : null });
@@ -224,6 +235,7 @@ const FX = (() => {
   // fireworks over the city: n rockets, one after another
   function fireworks(n = 5, box = { x: 0, y: 0, w: innerWidth, h: innerHeight }) {
     if (calm()) return;
+    if (G3 && !modal.classList.contains('show')) { FX3(n); return; }
     for (let k = 0; k < n; k++) setTimeout(() => {
       const x = box.x + box.w * (0.12 + Math.random() * 0.76), y = box.y + box.h * (0.12 + Math.random() * 0.4), c = ['#ffd24a', '#ff6b6b', '#7ee0ff', '#b9ff8a', '#ff9df0'][k % 5];
       Snd.firework();
@@ -235,9 +247,163 @@ const FX = (() => {
   }
   return { burst, fireworks };
 })();
+// Fireworks belong in the city's sky when there is one.
+const FX3 = (n) => { for (let k = 0; k < n; k++) setTimeout(() => Snd.firework(), k * 230); c3('fireworks', n); };
 const calm = () => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } };
 // A short buzz on phones that can. Never needed to follow the game.
 const buzz = (p) => { try { if (prefs.sound && navigator.vibrate && !calm()) navigator.vibrate(p); } catch (e) { /* ignore */ } };
+
+// ---------------- The 3D city ----------------
+// G3 is true while the 3D city draws the board. Every call goes through c3(), so a function the scene does not
+// have, or one that breaks, is skipped and the game plays on. If 3D can't run at all, the flat board takes over.
+let G3 = false, state3 = 'off', load3P = null; // state3: off, loading, ready
+let photo = null;                              // photo mode: { back } while the controls are hidden
+const gl = $('#gl'), bodyC = document.body.classList;
+const can3 = () => !!(gl && window.WebGL2RenderingContext && prefs.flat !== true && !/[?&]flat=1/.test(location.search));
+const oops3 = new Set();
+function c3(name, ...a) {
+  const C = G3 && window.City; if (!C || typeof C[name] !== 'function') return undefined;
+  try { return C[name](...a); } catch (e) { if (!oops3.has(name)) { oops3.add(name); console.warn('City.' + name + ': ' + (e && e.message)); } return undefined; }
+}
+const spd3 = () => (rushing ? 12 : Math.min(12, prefs.speed * (fastNow ? BOT_X : 1)));
+// Wait for something in the city to finish, but never much longer than `ms` of game time: a lost promise must not stop the game.
+const hold3 = (p, ms) => (p && p.then ? Promise.race([p.catch(() => {}), nap(ms / spd3() * 1.3 + 420)]) : Promise.resolve());
+let rate3 = 0;
+function pace3() { const s = spd3(); if (G3 && s !== rate3) { rate3 = s; c3('setSpeed', s); } }
+let view3 = 'orbit', free3 = false; // free3: the player asked to look around, so leave the camera alone
+function look3(mode, o = {}) {
+  view3 = mode; if (mode === 'over' && G3) { clearTimeout(insT); measure3(); o = Object.assign({}, insWas, o); } // the whole island, framed in what the HUD leaves free
+  c3('look', mode, o);
+}
+// Where the camera belongs when nothing special is going on.
+function rest3() {
+  if (!G3 || !S || S.phase === 'over' || photo || overlay3()) return;
+  const k = S.turn; look3(isHuman(k) || view3 === 'orbit' ? 'follow' : 'wide', { k });
+}
+// Storeys the current events are still going to show, so the city grows one step at a time.
+let PEND3 = null;
+const lvl3 = (i) => { const p = PEND3 && PEND3.get(i); return p && p.length ? p[0].lvl + (p[0].down ? 1 : -1) : S.lvl[i]; };
+function info3(i) {
+  const q = H.SQ[i], o = S.own[i];
+  const trend = S.news && q.type === 'prop' && S.news.g.includes(q.group) ? (S.news.m > 1 ? 1 : -1) : 0;
+  if (o < 0) return { color: null, token: null, lvl: 0, foot: H.BUYABLE(q) ? fmt(q.price) : '', mort: false, boss: false, trend };
+  const boss = (q.type === 'prop' && H.groupOwned(S, q.group, o)) || (q.type === 'mrt' && H.SQ.every((x) => x.type !== 'mrt' || S.own[x.i] === o));
+  const bn = S.born || (S.born = {}); if (!bn[i] || bn[i][0] !== o) bn[i] = [o, S.round]; const stage = Math.max(0, Math.min(3, S.round - bn[i][1]));
+  return { color: S.players[o].color, token: S.players[o].token, lvl: lvl3(i), stage, foot: S.mort[i] ? 'No rent' : fmt(H.landingRent(S, i, 7)), mort: !!S.mort[i], boss, trend };
+}
+let T3 = [], at3 = [];
+// Sends every square to the city. New homes and new storeys drop in, unless `still`.
+function tile3(i) { if (!G3) { return null; } const x = info3(i); T3[i] = x; return c3('setTile', i, x, true); }
+function cells3(still) {
+  if (!G3 || !S) return null;
+  const go = [];
+  H.SQ.forEach((q, i) => {
+    const x = info3(i), was = T3[i], up = !still && was && x.color && (was.color !== x.color || was.lvl < x.lvl), nicer = !still && was && was.color === x.color && was.stage < x.stage;
+    T3[i] = x; const p = c3('setTile', i, x, !!(up || nicer)); if (up && p && p.then) go.push(p);
+  });
+  return go.length ? Promise.all(go) : null;
+}
+let skyWas = '';
+function sky3(now) { const k = skyNow(); if (k === skyWas && !now) return; skyWas = k; c3('setSky', k, !!now); }
+function put3() {
+  S.players.forEach((p, k) => { if (p.out) { out3(k); return; } if (at3[k] !== disp.pos[k]) { at3[k] = disp.pos[k]; c3('place', k, disp.pos[k]); } });
+  c3('seat');
+}
+function out3(k) {
+  if (at3[k] === -1) return; at3[k] = -1;
+  if (window.City && City.setOut) c3('setOut', k, true); else if (window.City && City.pieces && City.pieces[k]) City.pieces[k].out = true;
+  c3('seat');
+}
+// The whole game as it stands now, drawn at once: new game, saved game, or 3D arriving mid-game.
+function enter3() {
+  if (!G3 || !S) return;
+  T3 = []; at3 = []; PEND3 = null; photo = null; bodyC.remove('photo');
+  const w = worn(), first = S.players.findIndex((p, k) => isHuman(k)); if (!NET && first >= 0) S.players[first].outfit = w.outfit;
+  c3('showcase', null); c3('setTheme', w.theme);
+  c3('setPlayers', S.players.map((p) => ({ token: p.token, color: p.color, out: p.out, outfit: p.outfit || 'none' })));
+  put3(); cells3(true); sky3(true); c3('hideDice'); c3('danger', null); c3('reach', null); c3('spotlight', null); c3('highlight', -1);
+  rate3 = 0; pace3();
+}
+// Tell the city which part of the screen the controls cover, so the action stays in the open part.
+let insT = 0, insWas = null;
+function insets3() { if (!G3) return; clearTimeout(insT); insT = setTimeout(measure3, 40); }
+function measure3() {
+  if (!G3) return;
+  const W0 = innerWidth, H0 = innerHeight, r = (q) => { const el = $(q); return el ? el.getBoundingClientRect() : null; }, side = W0 > H0 && H0 <= 520;
+  let top = 0, bottom = 0, left = 0, right = 0;
+  if (!photo && !modal.classList.contains('peek')) {
+    if (bodyC.contains('home')) {
+      const a = r('.logo'), b = r('.homeb');
+      const cu = $('.cust'); if (cu) { if (side) right = cu.offsetWidth; else bottom = H0 - cu.offsetTop; }
+      if (a && b && !modal.classList.contains('show')) { if (side) { left = a.right * 0.5; right = W0 - b.left; } else { top = a.bottom * 0.9; bottom = H0 - b.top; } }
+    } else if (!bodyC.contains('ended')) { const a = r('#hudT'), b = r('#hudL'); if (a) top = a.bottom; if (b && b.height) bottom = H0 - b.top; const wr = r('#who.show'); if (side && wr) { left = wr.right; bottom = 70; } }
+    const rv = bodyC.contains('show1') && $('.rvB'); if (rv) { const a = $('.rvT').getBoundingClientRect(); if (side) right = W0 - rv.getBoundingClientRect().left; else { top = a.bottom; bottom = H0 - rv.getBoundingClientRect().top; } }
+    const box = !rv && modal.classList.contains('show') && modal.firstElementChild;
+    if (box) { if (side) { right = Math.max(right, box.offsetWidth); bottom = 0; } else bottom = Math.max(bottom, H0 - box.offsetTop); }
+  }
+  if (W0 >= 900 && !side && bottom > H0 * 0.6) bottom = H0 * 0.25; // wide screens show the city on both sides of a tall sheet
+  if (!side) bottom = Math.min(bottom, H0 - top - H0 * 0.34); // a tall sheet still leaves the camera something to aim at
+  const o = { top: Math.round(top), bottom: Math.round(Math.max(0, bottom)), left: Math.round(left), right: Math.round(Math.min(right, W0 * 0.6)) };
+  if (insWas && Object.keys(o).every((k) => Math.abs(o[k] - insWas[k]) < 6)) return;
+  insWas = o; c3('setInsets', o);
+}
+// Someone else's show: a tap anywhere skips to the end of it.
+// early: your buttons are already up while the others finish hopping. Tapping one skips to the end and does it.
+let early = false, queued = null;
+const canRush = () => busy && theirs && !rushing && !modal.classList.contains('show') && !photo;
+function rush() { rushing = true; pace3(); c3('skip'); [...naps].forEach((x) => x.end()); hideBanner(); $('#hint3').classList.remove('on'); }
+let hinted = 0;
+function rushHint() { if (!G3 || hinted > 2) return; hinted++; const h = $('#hint3'); h.textContent = 'Tap to skip'; h.classList.add('on'); clearTimeout(rushHint.t); rushHint.t = setTimeout(() => h.classList.remove('on'), 2600); }
+function tap3(i) {
+  if (rushing || Date.now() - spotAt < 350 || photo || !S || S.phase === 'over' || bodyC.contains('home') || modal.classList.contains('show')) return;
+  Snd.click(); showSquare(i);
+}
+// Loads three.js after the home screen is already up, then swaps the city in, even in the middle of a game.
+function load3() {
+  if (load3P) return load3P;
+  if (!can3()) { heroFlat(); return (load3P = Promise.resolve(false)); }
+  state3 = 'loading'; bodyC.add('wait3');
+  const lib = window.THREE ? Promise.resolve() : new Promise((ok, no) => {
+    const s = document.createElement('script'); s.src = 'three.min.js'; s.onload = ok; s.onerror = () => no(new Error('three.js did not load')); document.head.appendChild(s);
+  });
+  // The names on the squares are painted once, so wait a moment for the game's own letters.
+  const fonts = Promise.race([Promise.all(['800 40px "Baloo 2"', '800 16px Nunito'].map((f) => document.fonts.load(f))).catch(() => {}), sleep(2500)]);
+  load3P = Promise.all([lib, fonts]).then(() => {
+    const C = window.City || window.__cityCode();
+    if (C.init(gl, { onTile: tap3, onPiece: (k) => { if (S && !rushing && !photo && !modal.classList.contains('show') && !bodyC.contains('home')) spotlight(k); }, onLost: () => flat3('The 3D view stopped, so here is the flat board. Your game is safe.') }) === false) throw new Error('no WebGL');
+    state3 = 'ready'; G3 = true; insWas = null; bodyC.remove('flat', 'wait3'); bodyC.add('g3');
+    c3('pause', !!document.hidden);
+    if (S && !bodyC.contains('home')) { enter3(); buildBoard(); rest3(); } else home3();
+    insets3(); return true;
+  }).catch((e) => { console.warn('3D off: ' + (e && e.message)); state3 = 'off'; G3 = false; bodyC.remove('g3', 'wait3'); bodyC.add('flat'); heroFlat(); return false; });
+  return load3P;
+}
+// Back to the flat board without losing the game: the 3D view is gone for good, or the player turned it off.
+function flat3(why) {
+  if (!G3) return;
+  c3('pause', true); G3 = false; state3 = 'off'; photo = null;
+  bodyC.remove('g3', 'photo'); bodyC.add('flat'); $('#vig').className = '';
+  if (S && !bodyC.contains('home')) { CITY.sig = ''; buildBoard(); placeAll(); }
+  if (why) toast(why);
+}
+let toastT = 0;
+function toast(t) { const el = $('#toast'); if (!el) return; if (G3) talkOff(); el.textContent = t; el.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('on'), 4200); }
+document.addEventListener('visibilitychange', () => c3('pause', !!document.hidden));
+// Photo mode: controls away, camera free. A tap brings everything back.
+function photoOn(back) {
+  if (!G3 || photo) return;
+  photo = { back, at: Date.now() }; bodyC.add('photo'); look3('photo'); insets3();
+  const h = $('#hint3'); h.textContent = 'Drag to look around. Tap to go back.'; h.classList.add('on'); setTimeout(() => h.classList.remove('on'), 3200);
+}
+let downAt = 0, moved = 0;
+addEventListener('pointerdown', () => { downAt = Date.now(); moved = 0; }, true);
+addEventListener('pointermove', (e) => { moved += Math.abs(e.movementX || 0) + Math.abs(e.movementY || 0); }, true);
+addEventListener('pointerup', (e) => {
+  if (spotK >= 0 && !boardOn && moved < 10 && Date.now() - downAt < 350 && e.target === gl) { spotEnd(); return; }
+  if (canRush() && moved < 10 && Date.now() - downAt < 350 && !(e.target.closest && e.target.closest('button'))) { rush(); return; }
+  if (!photo || moved > 9 || Date.now() - downAt > 350 || Date.now() - photo.at < 350) return;
+  const b = photo.back; photo = null; bodyC.remove('photo'); $('#hint3').classList.remove('on'); insets3(); if (b) b(); else rest3();
+}, true);
 
 // ---------------- Layout ----------------
 const board = $('#board');
@@ -248,6 +414,8 @@ function coord(i) {
 }
 const GAP = 2;
 const MINI = { 10: 'Senoko', 23: 'Circle', 25: 'Barrage', 7: 'Kopi', 27: 'Kopi', 31: 'Kena ICT', 34: 'Sentosa', 26: 'R. Valley' };
+H.SQ.forEach((q) => { if (q.short === 'Queenstwn') q.short = 'Queenstown'; }); // printed in full everywhere
+const SHORT = (q) => q.short;
 function cellBox(i) { const { r, c } = coord(i); return { x: c * L.cw, y: r * L.ch, w: L.cw, h: L.ch }; }
 function fitText(root) {
   root.querySelectorAll('.nm, .pr').forEach((el) => {
@@ -255,7 +423,19 @@ function fitText(root) {
     while (n < 6 && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)) { const f = parseFloat(getComputedStyle(el).fontSize) || 10; if (f <= 7) break; el.style.fontSize = (f - 1) + 'px'; n++; }
   });
 }
+function buildHud() {
+  $('#hud').innerHTML = `<div id="hudT"><div id="players"></div><div id="bar"><button class="pill" id="round" aria-label="Standings"></button><button class="pill" id="ticker" aria-label="News"></button><span class="sp"></span><button class="pill" id="potSign" aria-label="Jackpot and 4D"><i>${Art.ui('slot')}</i><small>Jackpot</small><b></b></button><button class="pill rnd" id="bSpeed" aria-label="Game speed">${prefs.speed}x</button><button class="pill rnd" id="bMenu" aria-label="Menu">${MENU_IC}</button></div></div>
+  <div id="hudL"><button id="see" aria-label="See the whole board"></button><div id="leg"></div><div id="swap"></div><div id="recap" aria-live="polite"></div><div id="who"></div><div id="msg"><span class="who"></span><span class="tx"></span></div><div id="acts"></div></div>`;
+  boardOn = false; bodyC.remove('board'); $('#see').innerHTML = Art.ui('eye') + '<span>See board</span>'; $('#see').onclick = () => { Snd.click(); seeBoard(); };
+  $('#round').onclick = $('#ticker').onclick = $('#msg').onclick = $('#recap').onclick = () => { if (!modal.classList.contains('show')) { Snd.click(); standSheet(); } };
+}
+function wireTools() {
+  $('#bMenu').onclick = menu;
+  $('#bSpeed').onclick = () => { prefs.speed = prefs.speed === 1 ? 2 : prefs.speed === 2 ? 4 : 1; $('#bSpeed').textContent = prefs.speed + 'x'; store.set(PREFS, prefs); pace3(); Snd.click(); };
+}
 function buildBoard() {
+  if (G3) { board.innerHTML = ''; buildHud(); wireTools(); if (S) { renderAll(); placeAll(); } insets3(); return; }
+  $('#hud').innerHTML = '';
   const app = $('#app');
   const cs = getComputedStyle(app);
   const pad = (k) => parseFloat(cs[k]) || 0;
@@ -286,7 +466,7 @@ function buildBoard() {
   const tight = L.land && (mh < 230 || mw < 620);
   const wideFeed = L.land && !tight && mw >= 620 && mh >= 300;
   h += `<div id="mid" class="${L.land ? '' : 'port'}${tight ? ' tight' : ''}${wideFeed ? ' wide' : ''}" style="left:${cw + GAP / 2}px;top:${ch + GAP / 2}px;width:${mw}px;height:${mh}px"><div id="city"></div><div id="title">Huat Ah!</div>
-    <div id="hudTop"><div id="players"></div><div id="tools"><span id="round"></span><button id="potSign" aria-label="Jackpot and 4D"><i class="pi">${Art.svg(IC_SLOT, '0 0 24 24')}</i><small>Jackpot</small><b></b></button><button id="bSpeed" aria-label="Game speed">${prefs.speed}x</button><button id="bMenu" aria-label="Menu">${Art.svg(MENU_IC, '0 0 24 24')}</button></div></div>
+    <div id="hudTop"><div id="players"></div><div id="tools"><span id="round"></span><button id="potSign" aria-label="Jackpot and 4D"><i class="pi">${Art.ui('slot')}</i><small>Jackpot</small><b></b></button><button id="bSpeed" aria-label="Game speed">${prefs.speed}x</button><button id="bMenu" aria-label="Menu">${MENU_IC}</button></div></div>
     <div id="ticker"></div><div id="race"></div><div id="spot"></div>
     <div id="hudMain"><div id="dice"></div><div id="center"><div id="msg"><span class="who"></span><span class="tx"></span></div><div id="acts"></div></div></div>
     <div id="feed"></div></div>`;
@@ -294,24 +474,20 @@ function buildBoard() {
   board.innerHTML = h;
   fitText(board);
   board.querySelectorAll('.cell').forEach((el) => el.addEventListener('click', () => { if (!$('#modal').classList.contains('show')) showSquare(+el.dataset.i); }));
-  $('#bMenu').onclick = menu;
-  $('#bSpeed').onclick = () => { prefs.speed = prefs.speed === 1 ? 2 : prefs.speed === 2 ? 4 : 1; $('#bSpeed').textContent = prefs.speed + 'x'; store.set(PREFS, prefs); Snd.click(); };
+  wireTools();
   if (S) { renderAll(); S.players.forEach((p, k) => placeTok(k, false)); }
 }
-const IC_DIE = '<rect x="3" y="3" width="18" height="18" rx="4" fill="#fff" stroke="#5a2a00" stroke-width="1.8"/><circle cx="8" cy="8" r="1.7" fill="#5a2a00"/><circle cx="12" cy="12" r="1.7" fill="#c8102e"/><circle cx="16" cy="16" r="1.7" fill="#5a2a00"/>';
-const IC_HOUSE = '<path d="M4 11l8-7 8 7v9H4z" fill="#c8102e"/><rect x="10" y="14" width="4" height="6" fill="#fff"/>';
-const IC_SWAP = '<path d="M5 8h12l-3-3M19 16H7l3 3" stroke="#c8102e" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>';
-const IC_SLOT = '<rect x="3" y="5" width="16" height="15" rx="3" fill="#d3122c"/><rect x="5" y="9" width="12" height="7" rx="1" fill="#fff"/><path d="M9 9v7M13 9v7" stroke="#d3122c"/><path d="M21 16V8" stroke="#8a5a00" stroke-width="2" stroke-linecap="round"/><circle cx="21" cy="6.5" r="2.2" fill="#ffc21a"/>';
-const MENU_IC = '<path d="M4 6h16M4 12h16M4 18h16" stroke="#7a0010" stroke-width="2.6" stroke-linecap="round"/>';
+const MENU_IC = '<svg class="ui" viewBox="0 0 32 32" aria-hidden="true"><path d="M7 9.5h18M7 16h18M7 22.5h18" stroke="currentColor" stroke-width="3.4" stroke-linecap="round"/></svg>';
 let rsz = 0;
 // Turning the phone: iOS sends resize before the new size and safe areas settle, and can leave the page
 // scrolled so taps land beside the buttons. Rebuild a few times as it settles, and scroll back to the top.
-const relayout = () => { clearTimeout(rsz); rsz = setTimeout(() => { try { scrollTo(0, 0); document.body.scrollTop = 0; } catch (e) { /* ignore */ } if (S) buildBoard(); }, 120); };
+const relayout = () => { clearTimeout(rsz); rsz = setTimeout(() => { try { scrollTo(0, 0); document.body.scrollTop = 0; } catch (e) { /* ignore */ } if (G3) insets3(); else if (S) buildBoard(); }, 120); };
 addEventListener('resize', relayout);
 addEventListener('orientationchange', () => [200, 500, 1000].forEach((t) => setTimeout(relayout, t)));
 if (window.visualViewport) visualViewport.addEventListener('resize', relayout);
 
 function placeTok(k, hop = true) {
+  if (G3) return;
   const el = $('#t' + k); if (!el) return;
   const p = S.players[k];
   el.style.display = p.out ? 'none' : '';
@@ -333,24 +509,34 @@ function placeTok(k, hop = true) {
   el.classList.toggle('me', k === S.turn && S.phase !== 'over');
   if (hop) { el.classList.remove('hop'); void el.offsetWidth; el.classList.add('hop'); }
 }
-function placeAll() { S.players.forEach((p, k) => placeTok(k, false)); }
+function placeAll() { if (G3) { put3(); return; } S.players.forEach((p, k) => placeTok(k, false)); }
+// Where a square is on the screen, for labels that pop up over it.
+function spotOf(i) {
+  if (G3) { const p = c3('screenTile', i); return p && p.on ? p : { x: innerWidth / 2, y: innerHeight * 0.42 }; }
+  const c = $('#c' + i); if (!c) return null;
+  const r = c.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+}
 function stampAt(i, text, color) {
+  if (G3) { const p = spotOf(i), d = document.createElement('div'); d.className = 'sold'; d.textContent = text; d.style.cssText = `left:${p.x}px;top:${p.y}px;--k:${color}`; document.body.appendChild(d); setTimeout(() => d.remove(), 1300); return; }
   const b = cellBox(i), s = document.createElement('div');
   s.className = 'stamp'; s.textContent = text;
   if (color) { s.style.color = color; s.style.borderColor = color; }
   s.style.left = b.x + b.w * 0.05 + 'px'; s.style.top = b.y + b.h * 0.3 + 'px';
   board.appendChild(s); setTimeout(() => s.remove(), 1300);
 }
-function floatAt(i, text, color) {
-  const c = $('#c' + i); if (!c) return;
-  const r = c.getBoundingClientRect(), f = document.createElement('div');
-  f.className = 'float'; f.textContent = text; f.style.color = color;
-  f.style.left = r.left + r.width / 2 - 28 + 'px'; f.style.top = r.top + 'px';
-  document.body.appendChild(f); setTimeout(() => f.remove(), 1400);
+function floatAt(i, text, color) { const p = spotOf(i); if (p) floatXY(p.x, p.y - 24, text, color, 'tag2'); }
+function floatXY(x, y, text, color, cls = '') {
+  if (photo) return;
+  const f = document.createElement('div'), n = document.querySelectorAll('.float').length; if (n > 5) return;
+  f.className = 'float ' + cls; f.textContent = text; f.style.setProperty('--k', color);
+  document.body.appendChild(f);
+  const half = f.offsetWidth / 2 + 8; f.style.left = Math.max(half, Math.min(innerWidth - half, x)) + 'px'; f.style.top = Math.max(150, y - (G3 ? n * 32 : 0)) + 'px';
+  setTimeout(() => f.remove(), 1400);
 }
 
 // ---------------- Rendering ----------------
 function renderCells() {
+  if (G3) { const p = cells3(); renderCity(); renderDanger(); return p; }
   H.SQ.forEach((q, i) => {
     const el = $('#c' + i); if (!el) return;
     const band = el.querySelector('.band'), pr = el.querySelector('.pr');
@@ -388,13 +574,13 @@ function renderCells() {
   renderDanger();
 }
 // The city in the middle: every home a player owns stands there in their colour, and grows as they build.
-// The sky follows the game: day, golden hour past the halfway mark, night for the double-rent rounds.
+// The sky follows the game. In 15 rounds: day until round 6, golden hour from 7, night from 10.
 const CITY = { sig: '', lvl: {}, hold: false, towers: {} };
 const PROPS = H.SQ.filter((q) => q.type === 'prop').map((q) => q.i);
 function skyNow(s = S) {
-  if (!s.maxRounds) return 'day';
-  if (H.finalRound(s) || s.round > s.maxRounds) return 'night';
-  return s.round > s.maxRounds * 0.55 ? 'gold' : 'day';
+  const max = s.maxRounds || 15, r = s.maxRounds ? s.round : (s.round - 1) % 15 + 1; // no round limit: the days go by
+  if (H.finalRound(s) || r > max * 0.6) return 'night';
+  return r > max * 0.4 ? 'gold' : 'day';
 }
 function cityItems(s, was) {
   return PROPS.map((i, slot) => {
@@ -405,6 +591,7 @@ function cityItems(s, was) {
   }).filter(Boolean);
 }
 function renderCity() {
+  if (G3) { if (S) sky3(); return; }
   const el = $('#city'), mid = $('#mid'); if (!el || !S || CITY.hold) return;
   const sky = skyNow();
   const sig = sky + '|' + L.mw + 'x' + L.mh + '|' + PROPS.map((i) => S.own[i] + ':' + S.lvl[i]).join();
@@ -425,6 +612,12 @@ function showBuilt() {
   if (!BUILT.size || !S) return;
   const list = [...BUILT.keys()].filter((i) => S.lvl[i] > 0); BUILT.clear();
   renderCity();
+  if (G3) { // the city already grew while the sheet was open
+    const t = list.find((i) => S.lvl[i] === 5 && !CITY.towers[i]);
+    if (t == null) { const a = list[list.length - 1]; if (a != null) { free3 = true; look3('tile', { i: a }); boom3(a, 40); setTimeout(() => { free3 = false; if (!busy && !modal.classList.contains('show')) { rest3(); renderDanger(); } }, 1500); } return; }
+    CITY.towers[t] = 1; free3 = true; look3('tile', { i: t }); Snd.tower(); boom3(t, 90); banner('Tower up!', H.SQ[t].name + ' now charges ' + fmt(H.landingRent(S, t, 7)), 'huat'); setTimeout(() => { free3 = false; if (!busy && !modal.classList.contains('show')) rest3(); }, 2400);
+    return;
+  }
   let top = null;
   list.forEach((i, n) => setTimeout(() => {
     if (!S) return;
@@ -440,22 +633,33 @@ function showBuilt() {
 // Before a person rolls it is a warning; during the roll it is the show (STAGE).
 const ODDS = H.ODDS;
 let STAGE = null;
+const beams3 = (risk) => { const m = {}; risk.at.forEach((x) => { m[x.i] = Math.max(m[x.i] || 0, x.amt || risk.max || 1); }); return Object.entries(m).map(([i, a]) => ({ i: +i, heat: 0.4 + 0.6 * Math.min(1, a / (risk.max || a)) })); };
+const boom3 = (i, n = 60, cols = ['#ffc93c', '#fff3c4', '#ff5a4a']) => { const h = (window.City && City.heights && City.heights[i]) || 1; c3('burst', c3('at', i, h), cols, n, 3); };
+// The price tags over deadly squares are a warning before your roll. Once the dice fly, only red rings stay, and they go before anything else is shown.
+let ringsOn = false;
+function clearTags() { if (G3) { lightsOff(); c3('reach', null); } }
 function lightsOff() {
+  if (G3) { c3('danger', null); if (ringsOn) { ringsOn = false; c3('reach', null); } $('#vig').className = ''; return; }
   board.classList.remove('danger', 'huge', 'rolling');
   board.querySelectorAll('.cell.deadly').forEach((c) => c.classList.remove('deadly', 'past'));
 }
 function lightsOn(risk, rolling) {
+  if (G3) { if (rolling) { c3('danger', null); ringsOn = true; c3('reach', beams3(risk).map((x) => ({ i: x.i, odds: 0.167, kind: 'risk' }))); } else c3('danger', beams3(risk)); $('#vig').className = 'on' + (rolling ? ' roll' : '') + (risk.pain > 1 ? ' huge' : ''); return; }
   lightsOff();
   board.classList.add('danger'); board.classList.toggle('huge', risk.pain > 1); board.classList.toggle('rolling', !!rolling);
   risk.at.forEach((x) => { const c = $('#c' + x.i); if (c) c.classList.add('deadly'); });
 }
 const chanceText = (risk) => Math.max(1, Math.round(risk.chance / 36 * 100)) + '%';
+const ALARM = 3.6; // under 10% (3.6 of 36 rolls) is only a small risk
+const danger3 = (k, risk) => look3('danger', { k, list: beams3(risk) });
+const cutLabel = (p, risk) => { const base = 'Use ' + H.ITEMS[p.item].name; if (!G3 || p.item !== 'shortcut') return base; const c = viaCut(); return risk || c ? 'Shortcut +3: ' + (c ? pctOf(c) + ' risk' : 'no risk') : base; };
 const dangerNow = () => {
   if (!S || busy || !isHuman(S.turn) || !(S.phase === 'roll' || (S.phase === 'end' && S.again))) return null;
   return H.dangers(S, S.turn);
 };
 // Camera: lean in on a square. camera(-1) goes back to the whole board.
 function camera(i, z = 1.14) {
+  if (G3) { if (i >= 0) look3('tile', { i }); return; }
   if (i < 0 || calm()) { board.style.transform = ''; return; }
   const b = cellBox(i);
   board.style.transformOrigin = (b.x + b.w / 2) + 'px ' + (b.y + b.h / 2) + 'px';
@@ -466,8 +670,8 @@ function stageOff() { if (!STAGE) return; STAGE = null; lightsOff(); camera(-1);
 async function stageOn(e) {
   const r = e.risk, me = isHuman(e.p), n = r.at.length;
   STAGE = { risk: r, p: e.p };
-  lightsOn(r, true);
-  msg((me ? '' : S.players[e.p].name + ': ') + chanceText(r) + ' chance to pay ' + (n > 1 ? 'up to ' : '') + fmt(r.max) + '!');
+  if (G3) { c3('reach', null); look3(r.chance >= ALARM ? 'close' : 'follow', { k: e.p }); } lightsOn(r, true);
+  msg((me ? '' : S.players[e.p].name + ': ') + chanceText(r) + ' chance to pay ' + (n > 1 ? 'up to ' : '') + fmt(r.max) + '!', true);
   const owners = new Set(r.at.map((x) => S.own[x.i]));
   const mine = [...owners].some((o) => isHuman(o));
   if (r.pain > 1) { Snd.drumroll(0.9 / Math.min(prefs.speed, 4)); await W(me || mine ? 1150 : 850); }
@@ -481,14 +685,14 @@ async function stageMiss() {
   camera(-1);
   if (isHuman(p) && (close || risk.pain > 1)) {
     banner('HENG AH!', close ? 'Missed ' + place + ' by ' + steps + '. ' + fmt(m.amt) + ' saved!' : 'Slipped past ' + fmt(risk.max) + ' of rent!', 'heng');
-    face(p, '😮‍💨'); feed('Heng ah! Missed ' + fmt(m.amt) + ' at ' + place + ' by ' + steps, p);
+    face(p, 'phew'); if (G3) boom3(disp.pos[p], 50, ['#7dffb0', '#ffffff', '#ffc93c']); feed('Heng ah! Missed ' + fmt(m.amt) + ' at ' + place + ' by ' + steps, p);
     lightsOff(); await W(1350);
   } else if (isHuman(m.to) && close) {
     banner('SO CLOSE!', S.players[p].name + ' missed your ' + place + ' by ' + steps, 'close');
-    face(p, '😮‍💨'); face(m.to, '😩'); botSay(p, 'heng', true); feed('Missed ' + place + ' (' + fmt(m.amt) + ') by ' + steps, p);
+    face(p, 'phew'); face(m.to, 'sad'); botSay(p, 'heng', true); feed('Missed ' + place + ' (' + fmt(m.amt) + ') by ' + steps, p);
     lightsOff(); await W(1250);
   } else {
-    lightsOff(); face(p, '😮‍💨');
+    lightsOff(); face(p, 'phew');
     if (close) { floatAt(m.i, 'Heng ah!', '#1f7a45'); botSay(p, 'heng'); feed('Heng ah! Missed ' + fmt(m.amt) + ' at ' + place + ' by ' + steps, p); }
     await W(350);
   }
@@ -496,6 +700,16 @@ async function stageMiss() {
 }
 // Before a person rolls: mark the squares 2 to 12 steps ahead, or the full danger lights when a big rent is in reach.
 function renderDanger() {
+  if (G3) {
+    if (STAGE || overlay3()) return;
+    const risk = dangerNow();
+    if (risk && risk.chance >= ALARM) { lightsOn(risk, false); danger3(S.turn, risk); tip('danger', 'Red squares mean big rent. Roll and hope, or keep cash ready to pay.'); } else lightsOff();
+    const k = S ? S.turn : -1, p = S && S.players[k];
+    if (!p || busy || S.phase !== 'roll' || !isHuman(k) || p.jail || p.out) { c3('reach', null); return; }
+    const pos = disp.pos[k] != null ? disp.pos[k] : p.pos, list = [];
+    for (let n = 2; n <= 12; n++) { const i = (pos + (S.boost || 0) + n) % H.N, o = S.own[i]; list.push({ i, odds: ODDS[n] / 6, kind: o === k ? 'mine' : o >= 0 && !S.mort[i] ? 'risk' : 'free' }); }
+    c3('reach', list); return;
+  }
   board.querySelectorAll('.cell.dz').forEach((c) => { c.classList.remove('dz', 'risk', 'mine'); c.style.removeProperty('--dzo'); });
   if (!STAGE) lightsOff();
   if (!S || busy || STAGE) return;
@@ -521,7 +735,7 @@ function feed(text, k) {
   renderFeed();
 }
 function renderFeed() {
-  const el = $('#feed'); if (!el || !S) return;
+  const el = $('#feed'); if (!el || !S || G3) return;
   el.innerHTML = FEED.slice(0, 12).map((f, n) => `<div class="fl${n ? '' : ' new'}">${f.k >= 0 && S.players[f.k] ? `<i class="ft" style="--pc:${S.players[f.k].color}">${Art.token(S.players[f.k].token)}</i>` : ''}<span>${esc(f.text)}</span></div>`).join('');
 }
 function renderSpot(k = S ? S.turn : 0) {
@@ -541,13 +755,14 @@ function renderSpot(k = S ? S.turn : 0) {
   el.onclick = () => { if (!$('#modal').classList.contains('show')) showSquare(i); };
 }
 const ITEM_SHORT = { shortcut: 'Shortcut', shield: 'Shield', taxman: 'Taxman' };
-const ITEM_ICON = { shortcut: '⚡', shield: '🛡️', taxman: '🧾' };
+const ITEM_ICON = { shortcut: 'bolt', shield: 'shield', taxman: 'receipt' };
 function ranks() {
   const alive = S.players.filter((p) => !p.out).map((p) => ({ k: p.id, v: H.netWorth(S, p.id) })).sort((a, b) => b.v - a.v);
   const r = {}; alive.forEach((x, n) => { r[x.k] = n; }); return r;
 }
 function renderPlayers() {
   const el = $('#players'); if (!el) return;
+  if (G3) { players3(); return; }
   const final = H.finalRound(S);
   const round = $('#round');
   round.textContent = H.lastRound(S) ? 'Final · ' + H.HUAT_MULT + '× rent' : 'Round ' + (S.maxRounds ? Math.min(S.round, S.maxRounds) + '/' + S.maxRounds : S.round) + (final ? ' · ' + H.HUAT_MULT + '×' : '');
@@ -556,11 +771,10 @@ function renderPlayers() {
   el.innerHTML = S.players.map((p, k) => {
     const cash = disp.cash[k] ?? p.cash, worth = H.netWorth(S, k) - p.cash + cash;
     // Small icons after the name keep the card the same size whatever is going on. Tap a card for the words.
-    const tags = p.out ? '' : (p.jail ? '<span class="ic" title="In Tekong">🪖</span>' : '')
-      + (p.rentOff >= S.round ? '<span class="ic" title="No rent this round">🚫</span>' : '') + (p.stall ? '<span class="ic" title="MRT breakdown">🚇</span>' : '')
-      + (p.item ? `<span class="ic" title="${ITEM_SHORT[p.item]}">${ITEM_ICON[p.item]}</span>` : '')
-;
-    const sab = p.out || !(p.sabs && p.sabs.length) ? '' : `<span class="ic sab" title="Sabotage cards">✋${p.sabs.length}</span>`;
+    const tags = p.out ? '' : (p.jail ? `<span class="ic" title="In Tekong">${Art.ui('army')}</span>` : '')
+      + (p.rentOff >= S.round ? `<span class="ic" title="No rent this round">${Art.ui('norent')}</span>` : '') + (p.stall ? `<span class="ic" title="MRT breakdown">${Art.ui('train')}</span>` : '')
+      + (p.item ? `<span class="ic" title="${ITEM_SHORT[p.item]}">${Art.ui(ITEM_ICON[p.item])}</span>` : '');
+    const sab = p.out || !(p.sabs && p.sabs.length) ? '' : `<span class="ic sab" title="Sabotage cards">${Art.ui('bomb')}${p.sabs.length}</span>`;
     const w1 = worth >= 10000 ? '$' + (worth / 1000).toFixed(1) + 'M' : fmt(worth);
     return `<div class="pl${k === S.turn && S.phase !== 'over' ? ' on' : ''}${k === spotK ? ' pick' : ''}${p.out ? ' out' : ''}" id="pl${k}" style="--pc:${p.color}"><div class="tk">${Art.token(p.token)}${p.out ? '' : `<span class="rk r${rk[k]}">${ORD[rk[k]]}</span>`}</div><div class="plb"><div class="nm"><span class="nmT">${esc(p.name)}</span>${tags}</div>`
       + (p.out ? '<div class="cash">Bankrupt</div>' : `<div class="cash${cash < 500 ? ' low' : ''}">${fmt(cash)}<small> cash</small></div><div class="worth"><span class="wv">Worth ${w1}</span>${sab}</div>`)
@@ -570,9 +784,60 @@ function renderPlayers() {
   if (who && S.players[S.turn]) who.innerHTML = Art.token(S.players[S.turn].token);
   renderRace();
 }
+// The 3D cards are updated in place, so a bubble, a face or the turn glow is never cut short.
+// Dark or white letters, whichever reads better on a player's colour.
+const inkOn = (c) => { const v = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16) / 255).map((x) => (x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4))); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2] > 0.3 ? '#2a1210' : '#fff'; };
+// The same tag everywhere for "whose is it": face and name on the player's own colour.
+const ownTag = (k, name) => `<span class="otag" style="--pc:${S.players[k].color};--pi:${inkOn(S.players[k].color)}">${Art.token(S.players[k].token)}${esc(name || S.players[k].name)}</span>`;
+const nick = (n) => (n.length > 6 ? n.replace(/^(Auntie|Uncle|Ah) /, '') : n);
+function players3() {
+  const el = $('#players'), rk = ranks(), key = S.players.map((p) => p.name + p.token + p.color).join();
+  if (el.dataset.key !== key) {
+    el.dataset.key = key;
+    el.innerHTML = S.players.map((p, k) => `<button class="pl" id="pl${k}" style="--pc:${p.color};--pi:${inkOn(p.color)}"><span class="tk">${Art.token(p.token)}</span><span class="nmT">${esc(nick(p.name))}</span><span class="cash"></span><span class="rk"></span><span class="now"></span><span class="tags"></span></button>`).join('');
+  }
+  S.players.forEach((p, k) => {
+    const c = $('#pl' + k), cash = disp.cash[k] ?? p.cash, m = $('.cash', c), r = $('.rk', c), t = $('.tags', c), txt = p.out ? 'Out' : fmt(cash);
+    const on = !MONT && k === S.turn && S.phase !== 'over'; c.classList.toggle('on', on); c.classList.toggle('mv', !!MONT && MONT.has(k)); c.classList.toggle('out', !!p.out); c.classList.toggle('pick', k === spotK);
+    if (on) { const w = isHuman(k) ? (humans() > 1 ? 'Go!' : 'Your turn') : isBot(k) ? 'Playing' : 'Their turn', z = $('.now', c); if (z.textContent !== w) z.textContent = w; }
+    if (m.textContent !== txt) {
+      const was = m.dataset.v, d = cash - was; m.textContent = txt;
+      if (was != null && d) { m.classList.remove('up', 'dn'); m.classList.add(d > 0 ? 'up' : 'dn'); clearTimeout(m.t); m.t = setTimeout(() => m.classList.remove('up', 'dn'), 1100); }
+    }
+    m.dataset.v = cash; m.classList.toggle('low', !p.out && cash < 500);
+    const n = p.out ? -1 : rk[k], wv = p.out ? 0 : H.netWorth(S, k) - p.cash + cash, rs = n + '|' + (wv >= 9950 ? '$' + Math.round(wv / 1000) + 'M' : wv >= 1000 ? '$' + (wv / 1000).toFixed(1) + 'M' : fmt(r10(wv)));
+    if (r.dataset.n !== rs) { r.dataset.n = rs; r.className = 'rk r' + n; r.innerHTML = n < 0 ? '' : (n === 0 ? Art.ui('crown') : ['1st', '2nd', '3rd', '4th'][n] + ' <s>&middot;</s>') + ' ' + rs.split('|')[1]; }
+    const ic = (name, title, num) => `<i title="${title}">${Art.ui(name)}${num > 1 ? `<em>${num}</em>` : ''}</i>`;
+    const tags = p.out ? '' : (p.jail ? ic('army', 'In Tekong') : '') + (p.rentOff >= S.round ? ic('norent', 'No rent this round') : '') + (p.stall ? ic('train', 'MRT breakdown') : '') + (p.item ? ic(ITEM_ICON[p.item], ITEM_SHORT[p.item]) : '') + (p.sabs && p.sabs.length ? ic('bomb', 'Sabotage cards', p.sabs.length) : '');
+    if (t.dataset.h !== tags) { t.dataset.h = tags; t.innerHTML = tags; }
+  });
+  if (G3) c3('setLeader', S.turns > 0 ? S.players.findIndex((p, k) => rk[k] === 0) : -1); // a small crown on the richest piece
+  const q = $('#round'), left = S.maxRounds ? S.maxRounds - S.round : 0, fin = H.finalRound(S);
+  q.classList.toggle('final', fin);
+  q.innerHTML = fin ? `<span class="w">${H.lastRound(S) ? 'Last round' : 'Huat Hour'}</span>${H.HUAT_MULT}x` : `<span class="w">Round</span>${S.maxRounds ? Math.min(S.round, S.maxRounds) + '/' + S.maxRounds : S.round}${S.maxRounds ? `<u style="width:${Math.round(100 * (S.maxRounds - left) / S.maxRounds)}%"></u>` : ''}`;
+  msgFace();
+}
+function msgFace() { const who = $('#msg .who'), k = msgK != null ? msgK : actorNow(), p = S && S.players[k]; if (who && p && who.dataset.k !== String(p.token)) { who.dataset.k = p.token; who.innerHTML = Art.token(p.token); } }
+// "Paid $1.89M rent" says who paid: the name goes in front of what they did.
+const logLine = (f) => { const p = f.k >= 0 && S.players[f.k], t = String(f.text), verb = /^(Rolled|Paid|Bought|Built|Sold|Passed|Bid|Won|Lost|Took|Went|Got|Used|Picked|Dropped|Sealed|Waited|Played|Traded|Moved|Collected|Missed|Kena|Left|Is|Dropped)\b/i.test(t); return p ? `<b>${esc(p.name)}</b> ${verb ? esc(t[0].toLowerCase() + t.slice(1)) : esc(t)}` : esc(t); };
+// Standings, the news in force and what just happened, one tap away.
+function standSheet() {
+  if (!S) return;
+  const list = S.players.map((p, k) => ({ p, k, v: p.out ? 0 : H.netWorth(S, k) })).sort((a, b) => (a.p.out - b.p.out) || b.v - a.v), top = list.filter((x) => !x.p.out), tot = top.reduce((a, x) => a + Math.max(1, x.v), 0) || 1;
+  const left = S.maxRounds ? S.maxRounds - S.round : -1, gap = top.length > 1 ? top[0].v - top[1].v : 0;
+  const n = S.news && H.NEWS[S.news.idx], r = S.rumour != null && H.NEWS[S.rumour], wait = n ? Math.max(1, S.news.until - S.round) : 0;
+  soft(true);
+  openModal(`<div class="sheet stand"><h2>Standings<small>${top.length < 2 ? '' : gap < 50 ? 'Neck and neck!' : esc(H.say(top[0].p.name, 'lead')) + ' by ' + fmt(gap)}${H.lastRound(S) ? ' · final round' : left > 0 ? ' · ' + left + (left === 1 ? ' round' : ' rounds') + ' to go' : ''}</small></h2>
+    <div class="rbar">${top.map((x) => `<span style="flex:${Math.max(1, x.v) / tot};background:${x.p.color}"></span>`).join('')}</div>
+    <div class="list">${list.map((x, i) => { const own = S.own.filter((o) => o === x.k).length; return `<div class="li" style="border-left-color:${x.p.color}"><span class="rkn">${i + 1}</span><span class="tk">${Art.token(x.p.token)}</span><div class="t"><b>${esc(x.p.name)}</b><small>${x.p.out ? 'Bankrupt' : own + (own === 1 ? ' property' : ' properties') + (S.powers && H.POWERS[x.p.token] ? '. ' + esc(H.POWERS[x.p.token].name) : '')}</small></div>${x.p.out ? '' : `<div class="cash">${fmt(x.v)}<small>${fmt(x.p.cash)} cash</small></div>`}</div>`; }).join('')}</div>
+    ${n || r ? '<h3>In the news</h3>' : ''}${n ? `<div class="newsL">${Art.newsPic(S.news.idx)}<div><b>${esc(n.head)}</b>${esc(n.text)} ${wait} round${wait > 1 ? 's' : ''} left.</div></div>` : ''}${r ? `<div class="newsL">${Art.ui('rumour')}<div><b>Rumour, next round</b>${esc(r.head)}</div></div>` : ''}
+    ${FEED.length ? `<h3>What happened</h3><div class="logl">${FEED.slice(0, 14).map((f) => `<div>${f.k >= 0 && S.players[f.k] ? `<span class="tk">${Art.token(S.players[f.k].token)}</span>` : `<span class="tk">${Art.ui('news')}</span>`}<span>${logLine(f)}</span></div>`).join('')}</div>` : ''}
+    <div class="row foot"><button class="big" id="x">Back to game</button></div></div>`, (m) => { $('#x', m).onclick = closeModal; });
+}
 let spotK = -1, spotT = 0;
 function spotlight(k) {
   clearTimeout(spotT);
+  if (G3) { spot3(k); return; }
   const off = () => { spotK = -1; board.classList.remove('spot'); board.querySelectorAll('.cell.pick').forEach((c) => c.classList.remove('pick')); document.querySelectorAll('.pl.pick').forEach((x) => x.classList.remove('pick')); };
   if (spotK === k || k < 0) { off(); return; }
   off(); spotK = k;
@@ -586,13 +851,51 @@ function spotlight(k) {
   Snd.click();
   spotT = setTimeout(off, 5000);
 }
+// One player's places stand out in the city, with a card that lists them set by set. It stays until you tap away.
+const placesOf = (k) => H.SQ.filter((q) => S.own[q.i] === k);
+let boardOn = false, spotAt = 0; // boardOn: the "See board" view
+const overlay3 = () => spotK >= 0 || boardOn;
+function light3(k) { c3('danger', null); c3('reach', null); c3('highlight', -1); $('#vig').className = ''; c3('spotlight', k >= 0 ? placesOf(k).map((q) => q.i) : null); }
+function spotEnd(quiet) {
+  if (spotK < 0) return; spotK = -1; spotAt = Date.now();
+  const w = $('#who'); if (w) { w.className = ''; w.innerHTML = ''; } if ($('#msg')) $('#msg').style.display = '';
+  c3('spotlight', null); players3(); insets3(); if (!quiet && !busy) { if (boardOn) legend3(); else { rest3(); renderDanger(); } }
+}
+function spot3(k) {
+  const w = $('#who'); if (!w || !S) return;
+  if (k < 0 || spotK === k) { spotEnd(); return; }
+  const p = S.players[k], mine = placesOf(k), n = (p.sabs || []).length, w2 = S.powers && H.POWERS[p.token], sets = [];
+  for (const g in H.GROUP_SQ) { const l = mine.filter((q) => q.group === g); if (l.length) sets.push([H.GROUPS[g].name, H.GROUPS[g].color, l, H.GROUP_SQ[g].length]); }
+  const mrt = mine.filter((q) => q.type === 'mrt'), util = mine.filter((q) => q.type === 'util');
+  if (mrt.length) sets.push(['MRT lines', '#8b98a1', mrt, 4]); if (util.length) sets.push(['Utilities', '#8b98a1', util, 2]);
+  sets.sort((a, b) => b[2].length / b[3] - a[2].length / a[3]);
+  spotK = k; tipOff(); recapClose(); players3(); Snd.click(); if (boardOn) legend3();
+  w.style.setProperty('--pc', p.color); w.style.setProperty('--pi', inkOn(p.color));
+  w.innerHTML = `<div class="wh"><span class="tk">${Art.token(p.token)}</span><div><h3>${esc(p.name)}</h3><span>${p.out ? 'Bankrupt' : 'Worth ' + fmt(H.netWorth(S, k)) + ', ' + fmt(p.cash) + ' of it cash'}</span></div><button class="mX" aria-label="Close">${Art.ui('close', true)}</button></div>
+    <div class="wl">${sets.map(([nm, c, l, of]) => [nm, c, l.filter((q) => !S.mort[q.i]), of, l.length]).filter((x) => x[2].length).map(([nm, c, l, of, n]) => `<div style="--g:${c}"><b>${esc(nm)} <em${n === of ? ' class="full"' : ''}>${n} of ${of}</em></b><span>${l.map((q) => esc(q.short) + ' <u>' + fmt(H.landingRent(S, q.i, 7)) + '</u>').join(', ')}</span></div>`).join('')}${mine.some((q) => S.mort[q.i]) ? `<p class="mo">Mortgaged: ${mine.filter((q) => S.mort[q.i]).map((q) => esc(q.short)).join(', ')}</p>` : ''}${mine.length ? '' : '<p>No property yet.</p>'}</div>
+    ${w2 ? `<p><b>${esc(w2.name)}:</b> ${esc(w2.text)}${n ? ' Holds ' + n + ' sabotage card' + (n > 1 ? 's.' : '.') : ''}</p>` : ''}`;
+  $('.mX', w).onclick = () => { Snd.click(); spotEnd(); };
+  w.className = 'show'; $('#msg').style.display = 'none';
+  light3(k); if (!busy) look3('over'); insets3();
+}
+// "See board": the whole island from above, with who is who. Tap a face to light up their places.
+function seeBoard(on = !boardOn) {
+  if (!G3 || !S) return; spotEnd(true); boardOn = on; bodyC.toggle('board', on); const b = $('#see'); if (b) b.innerHTML = Art.ui(on ? 'back' : 'eye', on) + '<span>' + (on ? 'Back' : 'See board') + '</span>';
+  if (on) { tipOff(); recapClose(); light3(-1); look3('over'); legend3(); } else { const l = $('#leg'); if (l) l.innerHTML = ''; c3('spotlight', null); if (!busy) { rest3(); renderDanger(); } }
+  insets3();
+}
+function legend3() {
+  const el = $('#leg'); if (!el) return;
+  el.innerHTML = S.players.map((p, k) => (p.out ? '' : `<button data-l="${k}" class="${spotK === k ? 'on' : ''}" style="--pc:${p.color};--pi:${inkOn(p.color)}">${Art.token(p.token)}<b>${placesOf(k).length}</b><span>${esc(nick(p.name))}</span></button>`)).join('');
+  el.querySelectorAll('[data-l]').forEach((b) => b.onclick = () => { const k = +b.dataset.l; if (spotK === k) spotEnd(); else spot3(k); });
+}
 document.addEventListener('click', (ev) => { const pl = ev.target.closest && ev.target.closest('.pl'); if (pl && S) { spotlight(+pl.id.slice(2)); } });
 // The spin class used to stay on, so every later redraw of the dice restarted the spin and the
 // dice seemed to roll again. Now a redraw with the same faces leaves them alone, and the class
 // comes off once the spin is done.
 let diceKey = '', diceT = 0;
 function setDice(d, anim) {
-  const el = $('#dice'); if (!el) return;
+  const el = $('#dice'); if (!el || G3) return;
   const key = d && d[0] ? d[0] + '-' + d[1] : '';
   if (!anim && key === diceKey && el.childElementCount === (key ? 2 : 0)) return;
   if (!anim) el.classList.remove('roll');
@@ -600,7 +903,8 @@ function setDice(d, anim) {
   diceKey = key;
   if (anim) { clearTimeout(diceT); el.classList.remove('roll'); void el.offsetWidth; el.classList.add('roll'); diceT = setTimeout(() => el.classList.remove('roll'), 750); }
 }
-function msg(t) { const m = $('#msg .tx'); if (m) m.textContent = t; }
+let msgK = null; // whose event is being shown, for the face beside the words
+function msg(t, hot) { const m = $('#msg .tx'); if (!m) return; m.textContent = t; if (G3) msgFace(); if (G3) { $('#msg').classList.toggle('hot', !!hot); if (hot) m.innerHTML = esc(t).replace(/(\d+%)/, '<em>$1</em>'); if (!busy) insets3(); } }
 function renderRace() {
   const el = $('#race'); if (!el || !S) return;
   const alive = S.players.filter((p) => !p.out).map((p) => ({ p, v: Math.max(0, H.netWorth(S, p.id)) })).sort((a, b) => b.v - a.v);
@@ -634,12 +938,16 @@ function autoEnd(btn) {
   if (sp) sp.textContent = 'End turn (' + n + ')';
   autoEndT = setInterval(tickF, 1000);
 }
-const dangerMsg = (risk) => (humans() > 1 ? S.players[S.turn].name + ', danger' : 'Danger') + ' ahead: ' + chanceText(risk) + ' chance of paying ' + (risk.at.length > 1 ? 'up to ' : '') + fmt(risk.max);
+// What the odds would be with the shortcut in hand, so using it is a real choice.
+const viaCut = () => { const p = S.players[S.turn]; if (p.item !== 'shortcut' || S.boost) return null; const s = clone(S); s.boost = 3; return H.dangers(s, S.turn); };
+const pctOf = (r) => (r ? Math.max(1, Math.round(r.chance / 36 * 100)) : 0) + '%';
+const dangerMsg = (risk) => G3 && risk.chance < ALARM ? 'Small risk: ' + chanceText(risk) + ' chance to pay ' + fmt(risk.max) : G3 ? (humans() > 1 ? S.players[S.turn].name + ', d' : 'D') + 'anger! ' + chanceText(risk) + ' chance to pay ' + (risk.at.length > 1 ? 'up to ' : '') + fmt(risk.max) : (humans() > 1 ? S.players[S.turn].name + ', danger' : 'Danger') + ' ahead: ' + chanceText(risk) + ' chance of paying ' + (risk.at.length > 1 ? 'up to ' : '') + fmt(risk.max);
 function renderActs() {
   stopAutoEnd();
   const a = $('#acts'); if (!a) return;
   a.innerHTML = '';
-  if (!S || busy || S.phase === 'over') return;
+  if (allOut()) { const b0 = document.createElement('button'); b0.className = 'big'; b0.dataset.k = 'skip'; b0.textContent = 'Skip to the results'; b0.onclick = () => { Snd.click(); skipToEnd(); }; a.appendChild(b0); if (G3) { dock3(a); if (!busy) msg('You are out. Watch the rest, or skip ahead.'); } return; }
+  if (!S || (busy && !early) || S.phase === 'over') { if (G3) insets3(); return; }
   const p = S.players[S.turn];
   if (S.phase === 'auction') {
     const k = H.aucBidder(S);
@@ -661,36 +969,36 @@ function renderActs() {
     return;
   }
   if (S.phase === 'deal' && S.proposal && !isHuman(S.proposal.to)) { msg('Waiting for ' + S.players[S.proposal.to].name + ' to answer the deal...'); return; }
-  if (!isHuman(S.turn)) { msg(isBot(S.turn) ? p.name + ' is thinking...' : 'Waiting for ' + p.name + '...'); return; }
-  const b = (label, fn, cls = '', dis = false, key = '', icon = '') => { const x = document.createElement('button'); x.innerHTML = (icon ? Art.svg(icon, '0 0 24 24') : '') + '<span>' + esc(label) + '</span>'; x.className = cls; x.disabled = dis; if (key) x.dataset.k = key; x.onclick = () => { Snd.click(); fn(); }; a.appendChild(x); return x; };
-  const extras = () => { b('Property', manage, 'sm', false, 'prop', IC_HOUSE); b('Trade', trade, 'sm', false, 'trade', IC_SWAP); if (S.luck && H.luckOpen(S, S.turn)) { const n = p.jail ? 0 : spinsOf(S.turn); b('Jackpot & 4D', luckSheet, 'sm luckB' + (n ? ' glow' : ''), false, 'luck', IC_SLOT); if (n) $('#acts .luckB').insertAdjacentHTML('beforeend', `<em>${n}</em>`); } };
-  const sabBtn = (pl) => { const n = (pl.sabs || []).filter((x) => !H.SABS[x].passive).length; if (n) b('Sabotage (' + n + ')', sabSheet, 'sm sab', false, 'sab'); };
+  if (!isHuman(S.turn)) { msg(isBot(S.turn) ? (G3 ? '' : p.name + ' is thinking...') : 'Waiting for ' + p.name + '...'); return; }
+  const b = (label, fn, cls = '', dis = false, key = '', icon = '') => { const x = document.createElement('button'); x.innerHTML = (icon ? Art.ui(icon) : '') + '<span>' + esc(label) + '</span>'; x.className = cls; x.disabled = dis; if (key) x.dataset.k = key; x.onclick = () => { Snd.click(); if (busy && early) { queued = fn; early = false; renderActs(); rush(); return; } fn(); }; a.appendChild(x); return x; };
+  const extras = () => { b('Property', manage, 'sm', false, 'prop', 'house'); b('Trade', trade, 'sm', false, 'trade', 'swap'); if (S.luck && H.luckOpen(S, S.turn)) { const n = p.jail ? 0 : spinsOf(S.turn); b(G3 ? 'Jackpot' : 'Jackpot & 4D', luckSheet, 'sm luckB' + (n ? ' glow' : ''), false, 'luck', 'slot'); if (n) $('#acts .luckB').insertAdjacentHTML('beforeend', `<em>${n}</em>`); } };
+  const sabBtn = (pl) => { const n = (pl.sabs || []).filter((x) => !H.SABS[x].passive).length; if (n) { const x = b(G3 ? 'Sabotage' : 'Sabotage (' + n + ')', sabSheet, 'sm sab', false, 'sab', 'bomb'); if (G3) x.insertAdjacentHTML('beforeend', `<em>${n}</em>`); } };
   if (S.phase === 'stall') {
     msg('MRT breakdown! Take a Grab or wait for the train?');
-    b('Grab ' + fmt(H.GRAB), () => act(H.stallChoice, true), 'big go', p.cash < H.GRAB, 'grab');
-    b('Wait +' + fmt(H.WAIT_PAY), () => act(H.stallChoice, false), 'big', false, 'wait');
-    return;
+    b('Grab ' + fmt(H.GRAB), () => act(H.stallChoice, true), 'big go', p.cash < H.GRAB, 'grab', 'taxi');
+    b('Wait +' + fmt(H.WAIT_PAY), () => act(H.stallChoice, false), 'big', false, 'wait', 'train');
+    dock3(a); return;
   }
   if (S.phase === 'roll') {
     if (p.jail) {
       msg((humans() > 1 ? p.name + ', you are' : 'You are') + ' in Tekong. Roll doubles to book out.');
-      b('Roll doubles', () => act(H.roll), 'big go', false, 'roll', IC_DIE);
-      b('Pay ' + fmt(H.bailFor(S, S.turn)), () => act(H.jailPay), 'sm', p.cash < H.bailFor(S, S.turn), 'bail');
-      if (p.free) b('Use letter', () => act(H.jailCard), 'sm', false, 'letter');
+      b('Roll doubles', () => act(H.roll), 'big go', false, 'roll', 'die');
+      b('Pay ' + fmt(H.bailFor(S, S.turn)), () => act(H.jailPay), 'sm', p.cash < H.bailFor(S, S.turn), 'bail', 'key');
+      if (p.free) b('Use letter', () => act(H.jailCard), 'sm', false, 'letter', 'letter');
     } else {
       const risk = dangerNow();
-      msg(risk ? dangerMsg(risk) : S.again ? 'Doubles! Roll again.' : (humans() > 1 ? p.name + ', tap Roll' : 'Your turn, tap Roll'));
-      b(S.again ? 'Roll again' : 'Roll', () => act(H.roll), 'big go' + (risk ? ' hot' : ''), false, 'roll', IC_DIE);
-      if (p.item && p.item !== 'shield') b('Use ' + H.ITEMS[p.item].name, () => act(H.useItem), 'sm item', false, 'item');
+      msg(risk ? dangerMsg(risk) : S.again ? 'Doubles! Roll again.' : (humans() > 1 ? p.name + ', tap Roll' : 'Your turn, tap Roll'), risk && risk.chance >= ALARM);
+      b(S.again ? 'Roll again' : 'Roll', () => act(H.roll), 'big go' + (risk && risk.chance >= ALARM ? ' hot' : ''), false, 'roll', 'die');
+      if (p.item && p.item !== 'shield') b(cutLabel(p, risk), () => act(H.useItem), 'sm item', false, 'item', ITEM_ICON[p.item]);
     }
     sabBtn(p);
     extras();
   } else if (S.phase === 'end') {
     if (S.again) {
       const risk = dangerNow();
-      msg(risk ? 'Doubles! ' + dangerMsg(risk) : 'Doubles! Roll again.');
-      b('Roll again', () => act(CMD_X.rollAgain), 'big go' + (risk ? ' hot' : ''), false, 'roll', IC_DIE);
-      if (!p.jail && p.item && p.item !== 'shield') b('Use ' + H.ITEMS[p.item].name, () => act(CMD_X.itemAgain), 'sm item', false, 'item');
+      msg(risk ? 'Doubles! ' + dangerMsg(risk) : 'Doubles! Roll again.', risk && risk.chance >= ALARM);
+      b('Roll again', () => act(CMD_X.rollAgain), 'big go' + (risk && risk.chance >= ALARM ? ' hot' : ''), false, 'roll', 'die');
+      if (!p.jail && p.item && p.item !== 'shield') b(cutLabel(p, risk), () => act(CMD_X.itemAgain), 'sm item', false, 'item', ITEM_ICON[p.item]);
     }
     else {
       const eb = b('End turn', () => act(H.endTurn), 'big', false, 'end');
@@ -707,10 +1015,10 @@ function renderActs() {
     b('Buy ' + fmt(price), () => act(H.buy), 'big go', !can, 'buy');
     b(S.auctions ? 'Pass to auction' : 'Pass', () => act(H.decline), 'sm', false, 'pass');
     b('Details', () => showBuy(), 'sm', false, 'offer');
-    if (!can) b('Property', () => manage(), 'sm', false, 'prop', IC_HOUSE);
+    if (!can) b('Property', () => manage(), 'sm', false, 'prop', 'house');
   } else if (S.phase === 'choose') {
     msg('Pick one of your two rolls.');
-    b('See both rolls', chooseSheet, 'big go', false, 'choose', IC_DIE);
+    b('See both rolls', chooseSheet, 'big go', false, 'choose', 'die');
   } else if (S.phase === 'pick') {
     msg('Makan break! Pick an ang bao.');
     b('Pick ang bao', pickSheet, 'big go', false, 'pick');
@@ -722,6 +1030,22 @@ function renderActs() {
   } else if (S.phase === 'debt') {
     b('Raise cash', debtSheet, 'big go', false, 'debt');
   }
+  dock3(a);
+}
+// Over the city: one big button in the middle, the tools as tiles on both sides, anything else in a row above.
+function dock3(a) {
+  if (!G3) return;
+  const ORDER = ['prop', 'trade', 'luck', 'sab'], bs = [...a.children], key = (b) => b.dataset.k, tools = bs.filter((b) => ORDER.includes(key(b))).sort((x, y) => ORDER.indexOf(key(x)) - ORDER.indexOf(key(y))), main = bs.filter((b) => b.classList.contains('big')), also = bs.filter((b) => !tools.includes(b) && !main.includes(b));
+  const box = (c, list) => { const d = document.createElement('div'); d.className = c; list.forEach((x) => d.appendChild(x)); return d; };
+  a.innerHTML = '';
+  if (also.length) a.appendChild(box('also', also));
+  main.forEach((b) => b.classList.toggle('two', b.textContent.length > 8));
+  // The same number of tiles on both sides of the big button. "See board" fills the gap, or floats above when there is none.
+  if (main.length === 1 && tools.length && tools.length % 2) { const s = document.createElement('button'); s.className = 'sm'; s.dataset.k = 'board'; s.innerHTML = Art.ui('eye') + '<span>Board</span>'; s.setAttribute('aria-label', 'See the whole board'); s.onclick = () => { Snd.click(); seeBoard(); }; tools.push(s); }
+  bodyC.toggle('eyeIn', tools.some((b) => key(b) === 'board'));
+  if (main.length === 1 && tools.length) { const n = Math.ceil(tools.length / 2); a.appendChild(box('dock', [box('dl', tools.slice(0, n)), main[0], box('dr', tools.slice(n))])); }
+  else { if (main.length) a.appendChild(box('mains', main)); if (tools.length) a.appendChild(box('also', tools)); }
+  insets3();
 }
 
 // ---------------- Event playback ----------------
@@ -733,32 +1057,55 @@ function chipPos(k) {
   return { x: innerWidth / 2, y: innerHeight / 2 }; // the board is gone (back at the home screen)
 }
 function floatText(k, text, color) {
-  const { x, y } = chipPos(k);
-  const f = document.createElement('div');
-  f.className = 'float'; f.textContent = text; f.style.color = color;
-  f.style.left = x - 30 + 'px'; f.style.top = y - 4 + 'px';
-  document.body.appendChild(f); setTimeout(() => f.remove(), 1400);
+  const at = G3 && c3('screen', k), { x, y } = at && at.on ? { x: at.x, y: at.y - 26 } : chipPos(k);
+  floatXY(x, y + (G3 && !(at && at.on) ? 124 : 0), text, color, text.length > 8 ? 'tag2' : '');
 }
-function hideBanner() { const b = $('#banner'); if (b) b.className = ''; }
+let banT = 0;
+function hideBanner() { clearTimeout(banT); const b = $('#banner'); if (b) b.className = ''; }
+const LOOKB = { 'Auction!': ['stamp', 'gavel'], 'Sold!': ['stamp', 'gavel'], 'COE bidding war!': ['stamp', 'taxi'], 'Kena ICT!': ['army', 'army'], 'GG!': ['gg', ''], 'JACKPOT!': ['jack', 'slot'], 'Huat Hour!': ['neon', ''], 'Estate Boss!': ['boss', 'crown'], 'MRT Tycoon!': ['boss', 'train'], 'Tower up!': ['rise', 'tower'], 'Taxman Visit!': ['stamp', 'receipt'], 'Report to IRAS!': ['stamp', 'receipt'], 'HENG AH!': ['dash', ''], 'SO CLOSE!': ['dash', ''], 'Reverse Uno lah!': ['dash', 'swap'], 'Double Payday!': ['rays', 'coin'], 'Kena con!': ['gg', ''] };
+function calm3() {
+  const b = c3('calmBox'); if (b && b.w > 120 && b.h > 70) return b;
+  const t = $('#hudT'), y = (t ? t.getBoundingClientRect().bottom : 60) + 14; return { x: 12, y, w: innerWidth - 24, h: Math.max(110, innerHeight * 0.24) };
+}
 function banner(text, sub, kind, amt) {
-  const b = $('#banner');
-  b.className = ''; void b.offsetWidth;
-  const am = b.querySelector('i'); am.style.display = amt ? '' : 'none';
-  if (amt) { am.textContent = fmt(0); countUp(am, amt, 120, 700 / Math.min(prefs.speed, 4)); }
-  b.querySelector('b').textContent = text; b.querySelector('span').textContent = sub || '';
-  b.querySelector('span').style.display = sub ? '' : 'none';
+  const b = $('#banner'), am = b.querySelector('i'), t = b.querySelector('b'), ic = b.querySelector('u'), lk = LOOKB[text] || [kind === 'huat' && amt ? 'rays' : '', ''];
+  talkOff(); toastOff(); b.className = ''; void b.offsetWidth;
+  am.style.display = amt ? '' : 'none'; if (amt) { am.textContent = fmt(0); countUp(am, amt, 120, 700 / Math.min(prefs.speed, 4)); }
+  t.textContent = text; b.querySelector('span').textContent = sub || ''; b.querySelector('span').style.display = sub ? '' : 'none';
+  if (ic) { ic.innerHTML = G3 && lk[1] ? Art.ui(lk[1]) : ''; ic.style.display = G3 && lk[1] ? '' : 'none'; }
   const long = (sub || '').length > 28;
-  b.style.animationDuration = amt ? '2.2s' : kind === 'heng' || kind === 'close' ? '1.9s' : long ? '3.2s' : '1.6s';
-  b.className = 'show ' + (kind || '');
+  clearTimeout(banT); banT = setTimeout(() => b.classList.add('bye'), Math.max(900, (amt ? 2250 : kind === 'heng' || kind === 'close' ? 1400 : long ? 2600 : 1500) / Math.min(prefs.speed, 3)));
+  if (G3) {
+    const r = calm3(), side = innerWidth > innerHeight && innerHeight <= 520, room = r.h - (amt ? 78 : 0) - (sub ? 46 : 0) - (lk[1] ? 50 : 0), w = innerWidth - 32;
+    b.style.cssText = `left:16px;top:${r.y}px;width:${w}px;height:${r.h}px`; t.className = '';
+    const px = Math.max(38, Math.min(w * (side ? 0.8 : 1.62) / Math.max(5, text.length), room * 1.05, lk[0] === 'stamp' ? 88 : 150)); t.style.fontSize = px + 'px';
+    const most = lk[0] === 'stamp' ? Math.min(w - 34, 460) : w - 14; if (t.offsetWidth > most) t.style.fontSize = Math.floor(px * most / t.offsetWidth) + 'px'; // never past the edges, tilt included
+    const hud = $('#hudT'), low = (hud ? hud.getBoundingClientRect().bottom : 0) + 8 + t.offsetWidth * 0.06, tall = [...b.children].reduce((a, x) => a + (x.offsetHeight || 0) + 8, 0), y0 = r.y + (r.h - tall) / 2; // and never over the top bar
+    if (y0 < low) { b.style.top = low + 'px'; b.style.height = tall + 'px'; }
+  } else { b.style.cssText = ''; t.style.fontSize = ''; t.className = text.length > 13 ? 'vlong' : text.length > 7 ? 'long' : ''; }
+  document.querySelectorAll('.float').forEach((f) => f.remove());
+  b.className = 'show ' + (kind || '') + (lk[0] ? ' k-' + lk[0] : '');
+  if (G3) msg('');
   if (kind === 'huat') { Snd.huat(); FX.burst(innerWidth / 2, innerHeight / 2, 60, 'coin'); }
   else if (kind === 'heng') { Snd.heng(); FX.burst(innerWidth / 2, innerHeight / 2, 26, 'confetti'); }
-  else if (kind === 'good') { Snd.good(); FX.burst(innerWidth / 2, innerHeight / 2, 50, 'confetti'); }
+  else if (kind === 'good') { Snd.good(); if (!G3) FX.burst(innerWidth / 2, innerHeight / 2, 50, 'confetti'); }
   else Snd.bad();
 }
-function shake() { const a = $('#stage'); a.classList.remove('shake'); void a.offsetWidth; a.classList.add('shake'); }
-function growAt(i) { const c = $('#c' + i); if (!c) return; c.classList.remove('grow'); void c.offsetWidth; c.classList.add('grow'); const r = c.getBoundingClientRect(); FX.burst(r.left + r.width / 2, r.bottom - 6, 8, 'confetti'); }
-function pulse(i) { const c = $('#c' + i); if (!c) return; c.classList.remove('pulse'); void c.offsetWidth; c.classList.add('pulse'); }
-function hl(i) { board.querySelectorAll('.cell.hl').forEach((c) => c.classList.remove('hl')); if (i >= 0) { const c = $('#c' + i); if (c) c.classList.add('hl'); } }
+// Small news: a slip of paper at the top, not a slam. In the flat board it is still a banner.
+function slip(icon, title, text, kind) {
+  if (!G3) { banner(title, text, kind || 'good'); return; }
+  talkOff(); const el = $('#slip'); clearTimeout(slip.t); el.className = ''; void el.offsetWidth;
+  el.innerHTML = `<i>${Art.ui(icon)}</i><span><b>${esc(title)}</b>${text ? ' ' + esc(text) : ''}</span>`; el.className = 'on ' + (kind || 'good');
+  if (kind === 'bad') Snd.pay(); else if (kind === 'huat') Snd.coins(); else Snd.card();
+  slip.t = setTimeout(() => el.classList.remove('on'), Math.max(1500, (1100 + (title + text).length * 26) / Math.min(prefs.speed, 2.5)));
+}
+function toastOff() { clearTimeout(slip.t); const s = $('#slip'), t = $('#toast'); if (s) s.className = ''; if (t) t.classList.remove('on'); }
+// A staged scene in the city: the two pieces act it out. Resolves when the acting is done.
+const act3 = (type, o, ms = 3400) => { if (!G3 || !window.City || !City.moment) return null; const p = c3('moment', type, o); if (!p || !p.then) return null; theirs = true; view3 = 'moment'; rushHint(); return hold3(p, ms); };
+function shake(n = 0.35) { if (G3) c3('shake', n); const a = $('#stage'); a.classList.remove('shake'); void a.offsetWidth; a.classList.add('shake'); }
+function growAt(i) { if (G3) { boom3(i, 26); return; } const c = $('#c' + i); if (!c) return; c.classList.remove('grow'); void c.offsetWidth; c.classList.add('grow'); const r = c.getBoundingClientRect(); FX.burst(r.left + r.width / 2, r.bottom - 6, 8, 'confetti'); }
+function pulse(i) { if (G3) { c3('pulse', i); return; } const c = $('#c' + i); if (!c) return; c.classList.remove('pulse'); void c.offsetWidth; c.classList.add('pulse'); }
+function hl(i) { if (G3) { c3('highlight', i); return; } board.querySelectorAll('.cell.hl').forEach((c) => c.classList.remove('hl')); if (i >= 0) { const c = $('#c' + i); if (c) c.classList.add('hl'); } }
 
 let lastRent = null;
 const BIG_LINES = ['Walao eh, I pay you rent until can buy another house already.', 'There goes my retirement. And my children\'s retirement.', 'Can I pay in NTUC vouchers?', 'Better I go and stay in Johor.', 'Aiyo, my CPF crying now.'];
@@ -768,25 +1115,29 @@ async function bigRent(e) {
   const huge = e.pain > 1, me = isHuman(e.p), mine = isHuman(e.to) && !me, names = S.players;
   e.shown = huge || me || mine;
   if (e.shown) {
-    if (!STAGE) { STAGE = { risk: { at: [{ i: e.i }], pain: e.pain || 1, hit: true }, p: e.p }; lightsOn(STAGE.risk, true); }
-    if (huge) camera(e.i, 1.24);
-    Snd.heart(0.55); msg('Uh oh... ' + H.SQ[e.i].name + ' belongs to ' + (names[e.to].name === 'You' ? 'you' : names[e.to].name) + '!');
-    await W(huge ? 600 : 350);
+    if (G3 && mine) { STAGE = null; lightsOff(); STAGE = { risk: { at: [{ i: e.i }], pain: 0, hit: true }, p: e.p }; } // your own payday: no red light
+    else if (!STAGE || G3) { STAGE = { risk: { at: [{ i: e.i }], pain: e.pain || 1, hit: true }, p: e.p }; lightsOn(STAGE.risk, true); }
+    if (huge || G3) camera(e.i, 1.24);
+    Snd.heart(0.55); msg('Uh oh... ' + H.SQ[e.i].name + ' belongs to ' + (names[e.to].name === 'You' ? 'you' : names[e.to].name) + '!', !mine);
+    await W(G3 ? (me || mine ? 650 : 420) : huge ? 600 : 350);
   }
-  Snd.slam(); shake(); pulse(e.i); if (me || mine) buzz(huge ? [90, 50, 200] : 90);
-  if (from && to) {
+  const scene = G3 && (me || mine) ? act3(mine ? 'huat' : 'walao', mine ? { k: e.to, to: e.p, i: e.i, amt: e.amt } : { k: e.p, to: e.to, i: e.i, amt: e.amt }) : null;
+  if (G3 && e.shown) { face(e.p, 'cry'); face(e.to, mine ? 'win' : 'smug'); if (!scene) c3('pay', e.p, e.to, Math.min(90, 26 + e.amt / 60)); Snd.coins(); await W(scene ? 950 : 350); } // see it happen, then the word
+  Snd.slam(); shake(huge ? 0.6 : 0.35); pulse(e.i); if (me || mine) buzz(huge ? [90, 50, 200] : 90);
+  if (G3) { if (!e.shown) c3('pay', e.p, e.to, 20); boom3(e.i, huge ? 90 : 50, ['#ffc93c', '#ff5a4a']); }
+  else if (from && to) {
     const a = from.getBoundingClientRect(), b = to.getBoundingClientRect();
     for (let n = 0; n < (huge ? 14 : 7); n++) setTimeout(() => flyCoin(a.left + a.width / 2, a.top + a.height / 2, b.left + b.width / 2, b.top + b.height / 2), n * 60);
   } else if (c) { const r = c.getBoundingClientRect(); FX.burst(r.left + r.width / 2, r.top + r.height / 2, 40, 'coin'); }
-  Snd.coins();
+  if (!G3) Snd.coins(); else if (e.shown) { lightsOff(); c3('highlight', e.i); } // the slam carries the amount, so the red price tag goes
   if (e.shown) {
     const place = H.SQ[e.i].name;
     if (mine) banner('HUAT AH!', names[e.p].name + ' pays you for ' + place, 'huat', e.amt);
     else banner('WALAO!', me ? 'You pay ' + (names[e.to].name === 'You' ? 'yourself' : names[e.to].name) + ' for ' + place : names[e.p].name + ' pays ' + names[e.to].name, 'bad', e.amt);
   }
-  if (!me) botTalk(e.p, BIG_LINES[Math.floor(Math.random() * BIG_LINES.length)]);
-  if (!isHuman(e.to)) setTimeout(() => botSay(e.to, 'gotRent', true), 900 / prefs.speed);
-  await W(e.shown ? (huge ? 2100 : 1500) : 700);
+  if (!me) botTalk(e.p, BIG_LINES[Math.floor(Math.random() * BIG_LINES.length)], 'paidRent');
+  else if (!isHuman(e.to)) setTimeout(() => botSay(e.to, 'gotRent', true), 900 / prefs.speed);
+  await W(e.shown ? (me || mine ? (huge ? 1900 : 1500) : 1150) : 350); if (scene) await scene;
   stageOff();
 }
 function flyCoin(x0, y0, x1, y1) {
@@ -796,13 +1147,50 @@ function flyCoin(x0, y0, x1, y1) {
   requestAnimationFrame(() => { d.style.transform = `translate(${x1 - x0}px,${y1 - y0}px) scale(.7)`; d.style.opacity = '.2'; });
   setTimeout(() => d.remove(), 900);
 }
+// The walk in 3D: one hop per square with the camera behind, and the last steps of a tense roll slow and close.
+let kenaAt = null, kenaK = 0; // where the MP came knocking, and for whom
+async function walk3(e) {
+  const me = isHuman(e.p);
+  if (!e.direct && e.from >= 0 && prefs.watch === false && !me) {
+    disp.pos[e.p] = e.to; placeAll(); hl(e.to); Snd.step(); await W(450); c3('hideDice'); if (STAGE && !STAGE.risk.hit) await stageMiss(); return;
+  }
+  if (e.from < 0 && e.to === H.TEKONG && me && window.City && City.moment) { stageOff(); kenaK = e.p; kenaAt = disp.pos[e.p]; disp.pos[e.p] = at3[e.p] = e.to; return; }
+  if (e.direct || e.from < 0) {
+    stageOff(); look3('wide', { k: e.p }); Snd.card(); disp.pos[e.p] = at3[e.p] = e.to; await hold3(c3('fly', e.p, e.to), 900); c3('seat'); hl(e.to); if (me) look3('follow', { k: e.p }); await W(250); return;
+  }
+  const show = STAGE && STAGE.p === e.p && !STAGE.walked ? STAGE : null; if (show) show.walked = true;
+  let k = e.from, left = e.back ? (e.from - e.to + H.N) % H.N : (e.to - e.from + H.N) % H.N;
+  look3(me ? 'follow' : 'wide', { k: e.p }); c3('hideDice');
+  while (k !== e.to) {
+    k = e.back ? (k - 1 + H.N) % H.N : (k + 1) % H.N; left--;
+    const tense = show && left < 3, huge = show && show.risk.pain > 1; let ms = me ? 215 : 130;
+    if (tense) { ms = (huge ? [620, 540, 440] : [430, 380, 330])[left]; look3('close', { k: e.p }); Snd.heart(huge ? 0.5 - left * 0.08 : 0.34); }
+    Snd.step(tense ? 1.5 - left * 0.17 : 1); disp.pos[e.p] = at3[e.p] = k;
+    const h = c3('hop', e.p, k, ms, tense ? 0.8 : 0.5); if (h) await hold3(h, ms); else await W(ms);
+  }
+  c3('seat'); c3('faceCam', e.p); c3('hideDice'); hl(e.to);
+  if (show && !show.risk.hit) { await stageMiss(); return; }
+  await W(show ? 120 : me ? 260 : 90);
+}
+let lastOut = 0; // who went bankrupt last
+const lastCash = (ev, e, k) => { let v = 0; for (const x of ev) { if (x === e) break; if (x.t === 'cash' && x.p === k && x.d > 0) v = x.d; } return v; };
 async function play(ev) {
   lastRent = null;
+  if (G3) { PEND3 = new Map(); ev.forEach((e) => { if (e.t === 'build') { if (!PEND3.has(e.i)) PEND3.set(e.i, []); PEND3.get(e.i).push({ lvl: e.lvl, down: !!e.down }); } }); }
+  msgK = null; if (G3) msg('');
+  try { await playAll(ev); } finally { PEND3 = null; fastNow = false; msgK = null; pace3(); }
+}
+async function playAll(ev) {
+  const id = runId;
   for (const e of ev) {
-    fastNow = routine(e);
+    if (id !== runId || !S) return;
+    if (e.p != null && e.p >= 0) msgK = e.p;
+    fastNow = routine(e); pace3();
+    if (G3 && e.t !== 'dice' && e.t !== 'move') lightsOff(); // one show at a time
     switch (e.t) {
-      case 'dice': if (e.risk) await stageOn(e); else if (H.lastRound(S) && !fastNow) { msg(S.players[e.p].name + ' rolls in the final round...'); Snd.drumroll(0.8); await W(850); } Snd.dice(); setDice(e.d, true); msg(S.players[e.p].name + ' rolled ' + (e.d[0] + e.d[1]) + (e.d[0] === e.d[1] ? ', doubles!' : '')); feed('Rolled ' + (e.d[0] + e.d[1]) + (e.d[0] === e.d[1] ? ' (doubles)' : ''), e.p); await W(isHuman(e.p) ? 650 : 850); break;
+      case 'dice': if (e.risk) await stageOn(e); else if (H.lastRound(S) && !fastNow) { msg(S.players[e.p].name + ' rolls in the final round...'); Snd.drumroll(0.8); await W(850); } if (G3) { look3(isHuman(e.p) ? 'follow' : 'wide', { k: e.p }); if (!e.risk) { clearTags(); msg(H.say(S.players[e.p].name, 'roll') + '...'); } c3('setDice', isHuman(e.p) ? worn().dice : 'classic'); Snd.dice(); await hold3(c3('roll', e.d), 1110); } else { Snd.dice(); setDice(e.d, true); } msg(S.players[e.p].name + ' rolled ' + (e.d[0] + e.d[1]) + (e.d[0] === e.d[1] ? ', doubles!' : '')); feed('Rolled ' + (e.d[0] + e.d[1]) + (e.d[0] === e.d[1] ? ' (doubles)' : ''), e.p); await W(G3 ? (isHuman(e.p) ? 380 : 260) : isHuman(e.p) ? 650 : 850); break;
       case 'move': {
+        if (G3) { await walk3(e); break; }
         if (!e.direct && e.from >= 0 && prefs.watch === false && !isHuman(e.p)) { disp.pos[e.p] = e.to; placeAll(); placeTok(e.p, true); hl(e.to); renderSpot(e.p); Snd.step(); await W(450); if (STAGE && !STAGE.risk.hit) await stageMiss(); break; }
         if (e.direct || e.from < 0) { stageOff(); disp.pos[e.p] = e.to; placeAll(); placeTok(e.p, true); renderSpot(e.p); Snd.step(); await W(350); break; }
         let k = e.from;
@@ -827,31 +1215,43 @@ async function play(ev) {
       }
       case 'cash': {
         disp.cash[e.p] += e.d;
+        if (TALKING && TALKING.k === e.p && /^(heng|paidRent|lost)$/.test(TALKING.kind || '') && e.d > 0) talkOff(); // the joke must fit what is happening now
         if (e.reason === 'Lease income') feed('Lease income +' + fmt(e.d), e.p);
-        if (Math.abs(e.d) > 0) { floatText(e.p, (e.d > 0 ? '+' : '-') + fmt(Math.abs(e.d)), e.d > 0 ? '#16a34a' : '#c8102e'); e.d > 0 ? (e.d >= 500 ? Snd.coins() : Snd.coin()) : Snd.pay(); }
+        if (Math.abs(e.d) > 0) { if (!(G3 && lastRent && lastRent.shown && (e.p === lastRent.p || e.p === lastRent.to))) floatText(e.p, (e.d > 0 ? '+' : '-') + fmt(Math.abs(e.d)), e.d > 0 ? '#16a34a' : '#c8102e'); if (G3 && Math.abs(e.d) >= 300 && !(lastRent && (e.p === lastRent.p || e.p === lastRent.to))) c3('pay', e.d > 0 ? null : e.p, e.d > 0 ? e.p : null, Math.min(40, 8 + Math.abs(e.d) / 60)); e.d > 0 ? (e.d >= 500 ? Snd.coins() : Snd.coin()) : Snd.pay(); }
         renderPlayers(); await W(220); break;
       }
-      case 'banner':
+      case 'banner': {
         if (e.shake && lastRent && lastRent.shown) break; // the big-rent show already said it
-        if (e.shake && lastRent && !isHuman(lastRent.p) && isHuman(lastRent.to)) banner('Huat Ah!', H.say(S.players[lastRent.to].name, 'collect') + ' ' + fmt(lastRent.amt) + ' rent', 'huat');
-        else {
-          banner(e.text, e.sub, e.kind); if (e.shake) shake(); if (e.kind === 'huat') botSay(S.turn, 'huat');
-          if (e.payday && isHuman(S.turn)) tip('payday', e.jackpot ? 'Landing right on Payday pays double. Huat!' : 'You collect ' + fmt(H.PAYDAY) + ' every time you pass Payday. Land right on it for double!');
-          if (e.text === 'Kena ICT!' && isHuman(S.turn)) tip('tekong', 'Stuck in Tekong: roll doubles or pay ' + fmt(H.bailFor(S, S.turn)) + ' to get out.');
+        const me = isHuman(S.turn), txt = String(e.text), amt = lastCash(ev, e, S.turn);
+        if (e.payday && me) tip('payday', e.jackpot ? 'Landing right on Payday pays double. Huat!' : 'You collect ' + fmt(H.PAYDAY) + ' every time you pass Payday. Land right on it for double!');
+        if (!G3) {
+          if (e.shake && lastRent && !isHuman(lastRent.p) && isHuman(lastRent.to)) banner('Huat Ah!', H.say(S.players[lastRent.to].name, 'collect') + ' ' + fmt(lastRent.amt) + ' rent', 'huat');
+          else { banner(e.text, e.sub, e.kind); if (e.shake) shake(); if (e.kind === 'huat') botSay(S.turn, 'huat'); }
+          await W(1150); break;
         }
-        await W(1150); break;
+        if (e.shake) break; // small rent: the message already says who paid whom
+        if (txt === 'Kena ICT!') { const kk = kenaAt != null ? kenaK : S.turn; face(kk, 'sad'); const sc = kenaAt != null ? act3('tekong', { k: kk, i: kenaAt }, 5600) : null; kenaAt = null; await W(sc ? 900 : 200); banner(txt, e.sub, 'bad'); await W(1300); if (sc) await sc; at3[kk] = null; put3(); if (me) tip('tekong', 'Stuck in Tekong: roll doubles or pay ' + fmt(H.bailFor(S, S.turn)) + ' to get out.'); break; }
+        if (txt === 'GG!') { const sc = act3('bankrupt', { k: e.p != null ? e.p : lastOut }); await W(sc ? 900 : 200); banner(txt, e.sub, 'bad'); await W(1500); if (sc) await sc; break; }
+        if (/Book out|Exempted/.test(txt)) { face(S.turn, 'happy'); const sc = act3('bookout', { k: S.turn }); slip('key', txt, e.sub, 'good'); await W(850); if (sc && me) await sc; break; }
+        if (e.payday && !e.jackpot) { face(S.turn, 'happy'); slip('coin', txt, e.sub, 'huat'); await W(me ? 650 : 300); break; }
+        if (me && (e.jackpot || amt >= 1000)) { face(S.turn, 'win'); const sc = act3('huat', { k: S.turn, amt }); await W(350); banner(e.jackpot ? txt : 'HUAT AH!', e.jackpot ? e.sub : '', 'huat', e.jackpot ? 0 : amt); await W(1400); if (sc) await sc; break; }
+        slip(e.kind === 'bad' ? 'receipt' : 'coin', txt, e.sub, e.kind); if (e.kind === 'huat') botSay(S.turn, 'huat'); await W(700); break;
+      }
       case 'set': {
+        if (isHuman(e.p)) note3('set');
         const isM = e.g === 'MRT', gname = isM ? 'all 4 MRT lines' : H.GROUPS[e.g].name;
+        if (G3) { look3('over'); FX3(4); }
         renderCells();
         const cells = isM ? H.SQ.filter((x) => x.type === 'mrt').map((x) => x.i) : H.GROUP_SQ[e.g];
-        cells.forEach((i, n) => setTimeout(() => { pulse(i); const c = $('#c' + i); if (c) { const r = c.getBoundingClientRect(); FX.burst(r.left + r.width / 2, r.top + r.height / 2, 14, 'coin'); } }, n * 120));
-        banner(isM ? 'MRT Tycoon!' : 'Estate Boss!', H.say(S.players[e.p].name, 'own') + ' ' + gname + '. Rent doubled!', 'huat');
+        cells.forEach((i, n) => setTimeout(() => { pulse(i); if (G3) boom3(i, 30); const c = $('#c' + i); if (c) { const r = c.getBoundingClientRect(); FX.burst(r.left + r.width / 2, r.top + r.height / 2, 14, 'coin'); } }, n * 120));
+        if (G3) await W(isHuman(e.p) ? 650 : 350); banner(isM ? 'MRT Tycoon!' : 'Estate Boss!', H.say(S.players[e.p].name, 'own') + ' ' + gname + '. Rent doubled!', 'huat');
         feed((isM ? 'MRT Tycoon: owns ' : 'Estate Boss: owns ') + gname, e.p);
-        botSay(e.p, 'boss', true); face(e.p, '🤩');
+        botSay(e.p, 'boss', true); face(e.p, 'win');
         if (isHuman(e.p)) tip('set', 'Owning the whole set doubles its rent. Tap Property to build storeys for even more.');
-        await W(1500); break;
+        await W(G3 && !isHuman(e.p) ? 950 : 1500); if (G3 && isHuman(e.p) && cells.length) { look3('tile', { i: cells[Math.floor(cells.length / 2)] }); await W(1100); } break; // admire it for a second
       }
-      case 'news': Snd.news(); feed('News: ' + e.head); tip('news', 'News hits every 3 rounds. The news bar shows what it changed.'); await showNews(e); renderTicker(); renderCells(); renderSpot(); break;
+      case 'mini': await miniShow(e); break;
+      case 'news': Snd.news(); feed('News: ' + e.head); tip('news', 'News hits every 3 rounds. The news bar shows what it changed.'); if (G3) { const g = (H.NEWS[e.idx] || {}).g; look3('over'); renderCells(); if (g) c3('spotlight', g.flatMap((x) => H.GROUP_SQ[x])); } await showNews(e); c3('spotlight', null); renderTicker(); renderCells(); renderSpot(); break;
       case 'pickStart': feed('Makan break at the Hawker Centre', e.p); msg(H.say(S.players[e.p].name, 'pick') + ' an ang bao from the hawker uncle'); if (isHuman(e.p)) tip('pick', 'Hawker Centre: pick 1 of 3 ang baos. Every one has money inside, some more than others.'); break;
       case 'angpick': {
         feed('Hawker ang bao: +' + fmt(e.amt) + (e.best ? ' (the biggest one!)' : ''), e.p);
@@ -862,7 +1262,7 @@ async function play(ev) {
       case 'item': {
         const it = H.ITEMS[e.item];
         feed('Power-up: ' + it.name, e.p);
-        if (isHuman(e.p)) { await W(500); banner('Power-up!', it.name + ': ' + it.text, 'good'); tip('item', 'Power-ups come from Payday. Use Shortcut or Taxman with the button next to Roll. A Rent Shield works by itself.'); await Wread(1300, 2800); }
+        if (isHuman(e.p)) { await W(G3 ? 150 : 500); slip(ITEM_ICON[e.item], G3 ? it.name + '!' : 'Power-up!', G3 ? it.text : it.name + ': ' + it.text, 'good'); tip('item', 'Power-ups come from Payday. Use Shortcut or Taxman with the button ' + (G3 ? 'above' : 'next to') + ' Roll. A Rent Shield works by itself.'); await Wread(G3 ? 900 : 1300, G3 ? 900 : 2800); }
         else { floatText(e.p, 'Power-up: ' + it.name, '#7a3cc2'); await Wread(400, 1200); }
         renderPlayers();
         break;
@@ -871,37 +1271,40 @@ async function play(ev) {
         const who = S.players[e.p].name;
         if (e.item === 'shortcut') { feed('Used Grab Shortcut: +3 steps next roll', e.p); Snd.good(); floatText(e.p, 'Shortcut +3', '#1f9d55'); msg(who + ' grabs a shortcut: +3 steps'); await Wread(700, 1600); }
         else {
-          const to = e.to >= 0 ? S.players[e.to].name : 'nobody';
+          const to = e.to >= 0 ? S.players[e.to].name : 'nobody'; let scT = null;
           feed('Taxman Visit: ' + to + ' pays ' + fmt(e.amt), e.p);
+          if (G3) { face(e.p, 'smug'); if (e.to >= 0) face(e.to, 'cry'); scT = e.to >= 0 ? act3('taxman', { k: e.to, to: e.p, amt: e.amt }) : null; if (scT) await W(700); } // the one who pays is on stage
           if (isHuman(e.to) && !isHuman(e.p)) { banner('Taxman Visit!', who + ' sent the taxman. You pay ' + fmt(e.amt) + '.', 'bad'); shake(); }
           else banner('Taxman Visit!', to + ' pays ' + who + ' ' + fmt(e.amt), 'huat');
           if (!isHuman(e.p)) botSay(e.p, 'huat');
-          await Wread(1400, 2800);
+          await Wread(1400, 2800); if (scT) await scT;
         }
         renderPlayers();
         break;
       }
       case 'shield': {
-        stageOff(); face(e.p, '😎');
+        stageOff(); face(e.p, 'smug');
         feed('Rent Shield blocked ' + fmt(e.amt) + ' rent at ' + H.SQ[e.i].name, e.p);
         pulse(e.i); floatAt(e.i, 'Shielded!', '#2f7de1');
+        if (G3 || e.amt < 1000) { slip('shield', 'Rent Shield!', e.part ? 'Covers ' + fmt(e.amt) + ' of the rent. The rest is still due.' : H.say(S.players[e.p].name, 'skip') + ' ' + fmt(e.amt) + ' rent', isHuman(e.p) ? 'good' : 'bad'); if (!isHuman(e.to) && isHuman(e.p)) botSay(e.to, 'blocked', true); await W(1100); renderPlayers(); break; }
         banner('Rent Shield!', e.part ? 'Covers ' + fmt(e.amt) + ' of the rent. The rest is still due.' : H.say(S.players[e.p].name, 'skip') + ' ' + fmt(e.amt) + ' rent', isHuman(e.p) ? 'good' : 'bad');
-        if (!isHuman(e.to) && isHuman(e.p)) botSay(e.to, 'paidRent');
+        if (!isHuman(e.to) && isHuman(e.p)) botSay(e.to, 'blocked');
         await Wread(1200, 2400); renderPlayers();
         break;
       }
       case 'finalRound': { // the last stretch: night falls and rent doubles
         const n = e.rounds || 1, last = n > 1 ? 'Last ' + n + ' rounds' : 'Last round';
         feed('Huat Hour! ' + last + ', landing rent is 1.5x.');
+        if (G3) skyWas = 'night';
         renderCells(); renderPlayers(); // night falls over the city
         Snd.news(); banner('Huat Hour!', last + ': all landing rent is 1.5x', 'huat'); shake();
-        { const b = $('#mid').getBoundingClientRect(); FX.fireworks(6, { x: b.left, y: b.top, w: b.width, h: b.height }); }
+        if (G3) { theirs = true; rushHint(); const show = c3('huatHour'); if (show && show.then) { view3 = 'over'; recapClose(); await hold3(show, 7000); hideBanner(); break; } look3('over'); FX3(8); } else { const b = $('#mid').getBoundingClientRect(); FX.fireworks(6, { x: b.left, y: b.top, w: b.width, h: b.height }); }
         await W(2900);
         break;
       }
       case 'newsEnd': renderTicker(); renderCells(); break;
-      case 'rumour': Snd.news(); feed('Kopitiam rumour for next round: ' + e.head); renderTicker(); banner('Kopitiam rumour', 'Next round: ' + e.head, 'good'); tip('rumour', 'A rumour comes one round before the news, so you can plan. The news bar shows it.'); await W(2600); break;
-      case 'wild': feed(e.head + ' ' + e.text, e.p); await showNews({ head: e.head, text: e.text, good: e.kind !== 'cb', wild: true }); if (e.i != null) { renderCells(); pulse(e.i); } if (e.kind === 'enbloc' || e.kind === 'inherit') { Snd.huat(); FX.burst(innerWidth / 2, innerHeight / 2, 60, 'coin'); if (e.p != null && !isHuman(e.p)) botSay(e.p, 'huat', true); } renderPlayers(); break;
+      case 'rumour': Snd.news(); feed('Kopitiam rumour for next round: ' + e.head); renderTicker(); slip('rumour', G3 ? 'Kopitiam rumour:' : 'Kopitiam rumour', G3 ? e.head : 'Next round: ' + e.head, 'good'); tip('rumour', 'A rumour comes one round before the news, so you can plan. The news bar shows it.'); await W(G3 ? 1300 : 2600); break;
+      case 'wild': feed(e.head + ' ' + e.text, e.p); if (G3) look3(e.i != null ? 'tile' : 'over', e.i != null ? { i: e.i } : {}); await showNews({ head: e.head, text: e.text, good: e.kind !== 'cb', wild: true, kind: e.kind }); if (e.i != null) { renderCells(); pulse(e.i); } if (e.kind === 'enbloc' || e.kind === 'inherit') { Snd.huat(); FX.burst(innerWidth / 2, innerHeight / 2, 60, 'coin'); if (e.p != null && !isHuman(e.p)) botSay(e.p, 'huat', true); } renderPlayers(); break;
       case 'spin': await spinShow(e); break;
       case 'bigFlip': await flipShow(e); break;
       case 'bigHome': await homeShow(e); break;
@@ -917,15 +1320,15 @@ async function play(ev) {
         feed((e.won ? 'Lobang paid off: +' + fmt(e.prize) : 'Lobang flopped: -' + fmt(e.cost)), e.p);
         banner(e.won ? 'Lobang huat!' : 'Kena con!', e.text, e.won ? 'huat' : 'bad');
         if (!e.won) shake();
-        face(e.p, e.won ? '🤩' : '🤡');
-        if (!isHuman(e.p)) botSay(e.p, e.won ? 'huat' : 'paidRent', true);
+        face(e.p, e.won ? 'win' : 'shock');
+        if (!isHuman(e.p)) botSay(e.p, e.won ? 'huat' : 'lost', true);
         await W(1900); break;
       }
       case 'card': Snd.card(); if (isHuman(e.p)) tip('card', 'Ang Bao cards are mostly good luck. Kopi Talk can go either way.'); feed((e.deck === 'ang' ? 'Ang Bao: ' : 'Kopi Talk: ') + e.text, e.p); await showCard(e); break;
-      case 'rent': lastRent = e; if (e.pain || (STAGE && STAGE.risk.hit)) await bigRent(e); if (isHuman(e.p)) tip('rent', 'Someone owns this place, so you pay them rent. Buy your own places to collect rent too.'); else if (isHuman(e.to)) tip('collect', 'Ka-ching! Others pay you whenever they land on your places.'); if (!isHuman(e.to)) botSay(e.to, 'gotRent'); else botSay(e.p, 'paidRent'); feed('Paid ' + fmt(e.amt) + ' rent to ' + S.players[e.to].name + ' at ' + H.SQ[e.i].name, e.p); face(e.p, e.amt >= 1500 ? '😭' : '😬'); face(e.to, '🤑'); msg(H.say(S.players[e.p].name, 'pay') + ' ' + fmt(e.amt) + ' rent to ' + S.players[e.to].name); pulse(e.i); floatAt(e.i, 'Rent ' + fmt(e.amt), '#c8102e'); { const c = $('#c' + e.i); if (c && c.classList.contains('boss')) { const r = c.getBoundingClientRect(); FX.burst(r.left + r.width / 2, r.top + r.height / 2, 26, 'coin'); Snd.coins(); } } if (isHuman(e.p) || isHuman(e.to)) await W(1100); break;
+      case 'rent': lastRent = e; if (isHuman(e.to)) note3('rent', e.amt); if (G3 && !e.pain && !(STAGE && STAGE.risk.hit)) c3('pay', e.p, e.to, 14); if (e.pain || (STAGE && STAGE.risk.hit)) await bigRent(e); if (isHuman(e.p)) tip('rent', 'Someone owns this place, so you pay them rent. Buy your own places to collect rent too.'); else if (isHuman(e.to)) tip('collect', 'Ka-ching! Others pay you whenever they land on your places.'); if (!isHuman(e.to)) botSay(e.to, 'gotRent'); else botSay(e.p, 'paidRent'); feed('Paid ' + fmt(e.amt) + ' rent to ' + S.players[e.to].name + ' at ' + H.SQ[e.i].name, e.p); face(e.p, e.amt >= 1500 ? 'cry' : 'shock'); face(e.to, 'money'); msg(H.say(S.players[e.p].name, 'pay') + ' ' + fmt(e.amt) + ' rent to ' + S.players[e.to].name); pulse(e.i); if (!G3) floatAt(e.i, 'Rent ' + fmt(e.amt), '#c8102e'); { const c = $('#c' + e.i); if (c && c.classList.contains('boss')) { const r = c.getBoundingClientRect(); FX.burst(r.left + r.width / 2, r.top + r.height / 2, 26, 'coin'); Snd.coins(); } } if (isHuman(e.p) || isHuman(e.to)) await W(G3 ? (e.shown ? 150 : 750) : 1100); break;
       case 'bought': {
         const q = H.SQ[e.i];
-        feed('Bought ' + q.name + ' for ' + fmt(q.price), e.p); Snd.stamp(); renderCells(); pulse(e.i); stampAt(e.i, 'SOLD', S.players[e.p].color); msg(S.players[e.p].name + ' bought ' + q.name + '!'); botSay(e.p, 'buy'); face(e.p, '😎');
+        feed('Bought ' + q.name + ' for ' + fmt(q.price), e.p); Snd.stamp(); if (G3 && isHuman(e.p)) look3('tile', { i: e.i }); { const up = renderCells(); pulse(e.i); stampAt(e.i, 'SOLD', S.players[e.p].color); if (G3) { boom3(e.i, isHuman(e.p) ? 70 : 24, [S.players[e.p].color, '#ffffff', '#ffc93c']); msg(S.players[e.p].name + ' bought ' + q.name + '!'); await hold3(up, 900); } } msg(S.players[e.p].name + ' bought ' + q.name + '!'); botSay(e.p, 'buy'); face(e.p, 'smug');
         const mine = S.own.filter((o) => o === e.p).length;
         if (isHuman(e.p) && mine === 1) { await W(450); banner('First property!', 'Huat ah, ' + S.players[e.p].name + '!', 'good'); await W(900); }
         else if (q.type === 'prop') {
@@ -936,24 +1339,26 @@ async function play(ev) {
       }
       case 'build': {
         const o = S.own[e.i];
+        { const w = PEND3 && PEND3.get(e.i); if (w) w.shift(); }
         if (e.down) { feed('Sold a storey on ' + H.SQ[e.i].name, o); Snd.pay(); renderCells(); pulse(e.i); await W(200); break; }
-        feed('Built on ' + H.SQ[e.i].name, o); botSay(o, 'build'); renderCells(); growAt(e.i);
+        feed('Built on ' + H.SQ[e.i].name, o); botSay(o, 'build'); if (G3 && view3 !== 'tile' + e.i) { look3('tile', { i: e.i }); view3 = 'tile' + e.i; await W(isHuman(o) ? 450 : 500); } { const up = renderCells(); if (e.lvl < 5) Snd.build(); await hold3(up, e.lvl === 5 ? 2400 : 700); } growAt(e.i);
         if (e.lvl === 5) {
+          if (isHuman(o)) note3('tower');
           Snd.tower(); floatAt(e.i, 'Tower!', '#b7791f'); feed('Tower at ' + H.SQ[e.i].name + '! Rent ' + fmt(H.landingRent(S, e.i, 7)), o);
-          if (!CITY.towers[e.i]) { CITY.towers[e.i] = 1; banner('Tower up!', (S.players[o].name === 'You' ? 'Your ' : S.players[o].name + "'s ") + H.SQ[e.i].name + ' now charges ' + fmt(H.landingRent(S, e.i, 7)), isHuman(o) ? 'huat' : 'bad'); await W(1300); }
-        } else { Snd.build(); floatAt(e.i, '+1 storey', '#1f7a45'); }
+          if (!CITY.towers[e.i]) { CITY.towers[e.i] = 1; banner('Tower up!', (S.players[o].name === 'You' ? 'Your ' : S.players[o].name + "'s ") + H.SQ[e.i].name + ' now charges ' + fmt(H.landingRent(S, e.i, 7)), isHuman(o) ? 'huat' : 'bad'); await W(isHuman(o) ? 1300 : 800); }
+        } else { if (!G3) Snd.build(); floatAt(e.i, '+1 storey', '#1f7a45'); }
         await W(260); break;
       }
       case 'mort': renderCells(); break;
       case 'trade': {
-        const side = (sqs, cash) => sqs.map((i) => H.SQ[i].short).concat(cash ? [fmt(cash)] : []).join(' + ') || 'nothing';
+        const side = (sqs, cash) => sqs.map((i) => H.SQ[i]).map(SHORT).concat(cash ? [fmt(cash)] : []).join(' + ') || 'nothing';
         const a = S.players[e.o.from].name, z = S.players[e.o.to].name;
         const line = a + ' gave ' + side(e.o.give, e.o.cashGive) + ' to ' + (z === 'You' ? 'you' : z) + ' for ' + side(e.o.get, e.o.cashGet);
-        feed(line, e.o.from); renderCells(); [...e.o.give, ...e.o.get].forEach(pulse); msg(line + '.'); Snd.good(); await Wread(1100, 900); break;
+        feed(line, e.o.from); if (G3) look3('over'); renderCells(); [...e.o.give, ...e.o.get].forEach(pulse); msg(line + '.'); Snd.good(); await Wread(1100, 900); break;
       }
-      case 'bankrupt': feed('Went bankrupt', e.p); botSay(e.p, 'broke', true); face(e.p, '💀'); S.players.forEach((o, j) => { if (j !== e.p && !o.out) face(j, '🤣'); }); renderPlayers(); placeAll(); renderCells(); break;
-      case 'log': msg(e.text); feed(e.text); if (e.noRent != null) { pulse(e.noRent); floatAt(e.noRent, 'No rent', '#2f7de1'); await W(1100); } else await W(500); break;
-      case 'auction': feed('Passed on ' + H.SQ[e.i].name + ', so it goes to auction', e.p); Snd.news(); hl(e.i); pulse(e.i); banner('Auction!', H.SQ[e.i].name + ' goes to the highest bidder', 'good'); tip('auction', 'Auction: everyone takes turns to raise the bid or drop out. Highest bid wins the place.'); await W(1100); break;
+      case 'bankrupt': lastOut = e.p; feed('Went bankrupt', e.p); botSay(e.p, 'broke', true); face(e.p, 'dead'); S.players.forEach((o, j) => { if (j !== e.p && !o.out) face(j, 'laugh'); }); renderPlayers(); placeAll(); renderCells(); break;
+      case 'log': if (/No storeys, no cooling/.test(e.text)) e.text = H.say(S.players[S.turn].name, 'pay') + ' $0. No storeys, no tax. Heng ah.'; msg(e.text); feed(e.text); if (e.noRent != null) { pulse(e.noRent); floatAt(e.noRent, 'No rent', '#2f7de1'); await W(1100); } else await W(500); break;
+      case 'auction': feed('Passed on ' + H.SQ[e.i].name + ', so it goes to auction', e.p); Snd.news(); hl(e.i); pulse(e.i); if (G3) look3('tile', { i: e.i }); banner('Auction!', H.SQ[e.i].name + ' goes to the highest bidder', 'good'); tip('auction', 'Auction: everyone takes turns to raise the bid or drop out. Highest bid wins the place.'); await W(G3 ? 850 : 1100); break;
       case 'bid': aucShow(e); floatText(e.p, 'Bid ' + fmt(e.amt), '#b7791f'); Snd.coin(); feed('Bid ' + fmt(e.amt) + ' for ' + H.SQ[e.i].name, e.p); if (!isHuman(e.p) && Math.random() < 0.3) botSay(e.p, 'buy'); await W(isHuman(e.p) ? 250 : 520); break;
       case 'aucOut': aucShow(e); if (!e.broke) floatText(e.p, 'Out', '#7a6250'); feed((e.broke ? 'Not enough cash to bid' : 'Dropped out of the auction'), e.p); await W(e.broke ? 120 : 360); break;
       case 'aucEnd': {
@@ -962,39 +1367,39 @@ async function play(ev) {
         if (e.p < 0) { feed('Nobody bid. ' + q.name + ' stays for sale.'); msg('Nobody bid. ' + q.name + ' stays for sale.'); await W(700); break; }
         feed('Won the auction for ' + q.name + ' at ' + fmt(e.amt), e.p); Snd.stamp(); renderCells(); pulse(e.i); stampAt(e.i, 'SOLD', S.players[e.p].color);
         banner('Sold!', H.say(S.players[e.p].name, 'win') + ' ' + q.name + ' for ' + fmt(e.amt) + (e.amt < e.bid ? ' (Chope Master: 10% off)' : ''), isHuman(e.p) ? 'huat' : 'good');
-        face(e.p, '🤑'); if (!isHuman(e.p)) botSay(e.p, 'buy', true);
-        await W(1500); break;
+        face(e.p, 'money'); if (!isHuman(e.p)) botSay(e.p, 'buy', true);
+        await W(isHuman(e.p) ? 1300 : 800); break;
       }
       case 'choice': feed('Rolled two options to pick from', e.p); msg(H.say(S.players[e.p].name, 'roll') + ' twice and picks one'); if (!isHuman(e.p)) await botChoiceShow(e); break;
-      case 'chosen': if (!isHuman(e.p)) { feed('Picked a ' + (e.d[0] + e.d[1]), e.p); face(e.p, '🧐'); } break;
-      case 'stallAsk': feed('MRT breakdown: Grab or wait?', e.p); msg('MRT breakdown! ' + H.say(S.players[e.p].name, 'pick') + ': Grab or wait'); face(e.p, '😩'); Snd.bad(); break;
+      case 'chosen': if (!isHuman(e.p)) { feed('Picked a ' + (e.d[0] + e.d[1]), e.p); face(e.p, 'think'); } break;
+      case 'stallAsk': feed('MRT breakdown: Grab or wait?', e.p); msg('MRT breakdown! ' + H.say(S.players[e.p].name, 'pick') + ': Grab or wait'); face(e.p, 'sad'); Snd.bad(); break;
       case 'stall':
-        if (e.grab) { feed('Took a Grab for ' + fmt(H.GRAB), e.p); Snd.pay(); banner('Grab!', e.text, 'good'); face(e.p, '🚕'); }
-        else { feed('Waited for the train', e.p); Snd.bad(); banner('Waiting for the train', e.text, isHuman(e.p) ? 'bad' : 'good'); face(e.p, '😤'); }
+        if (e.grab) { feed('Took a Grab for ' + fmt(H.GRAB), e.p); Snd.pay(); slip('taxi', 'Grab!', e.text, 'good'); face(e.p, 'smug'); }
+        else { feed('Waited for the train', e.p); Snd.bad(); slip('train', 'Waiting for the train.', e.text, isHuman(e.p) ? 'bad' : 'good'); face(e.p, 'angry'); }
         await W(1500); renderPlayers(); break;
       case 'tenants': feed('Tenants paid ' + fmt(e.amt), e.p); floatText(e.p, 'Tenants +' + fmt(e.amt), '#1f7a45'); Snd.coin(); if (isHuman(e.p)) tip('tenants', 'Places with storeys pay you a little rent from tenants every Payday, even if nobody lands there.'); await W(500); break;
-      case 'coeStart': Snd.news(); feed('COE bidding war! Everyone bids in secret.'); banner('COE bidding war!', 'Everyone bids in secret. Top bid gets ' + fmt(H.COE_BONUS) + ' extra at each of their next ' + e.prize + ' Paydays.', 'huat'); shake(); await W(1700); break;
+      case 'coeStart': Snd.news(); feed('COE bidding war! Everyone bids in secret.'); banner('COE bidding war!', 'Everyone bids in secret. Top bid gets ' + fmt(H.COE_BONUS) + ' extra at each of their next ' + e.prize + ' Paydays.', 'huat'); shake(); await W(G3 ? 1300 : 1700); break;
       case 'coeBid': floatText(e.p, 'Bid sealed', '#7a3cc2'); feed('Sealed a COE bid', e.p); Snd.stamp(); await W(isHuman(e.p) ? 200 : 450); break;
       case 'coeReveal': await coeReveal(e); renderPlayers(); break;
       case 'sabGet': {
         feed('Got a sabotage card: ' + e.name, e.p);
-        if (isHuman(e.p)) { await W(300); banner('Sabotage card!', e.name + ': ' + e.text, 'good'); tip('sab', 'Sabotage cards: tap Sabotage on your turn to play one. Mother\'s Slipper blocks one played on you.'); await Wread(1400, 2800); }
-        else { floatText(e.p, '+1 sabotage', '#7a3cc2'); face(e.p, '😏'); }
+        if (isHuman(e.p)) { await W(G3 ? 100 : 300); slip('bomb', G3 ? 'Sabotage card: ' + e.name + '.' : 'Sabotage card!', G3 ? e.text : e.name + ': ' + e.text, 'good'); tip('sab', 'Sabotage cards: tap Sabotage on your turn to play one. Mother\'s Slipper blocks one played on you.'); await Wread(G3 ? 1000 : 1400, G3 ? 1000 : 2800); }
+        else { floatText(e.p, '+1 sabotage', '#7a3cc2'); face(e.p, 'smug'); }
         renderPlayers(); break;
       }
       case 'sab': {
         const who = S.players[e.p].name;
         feed(e.text, e.p); Snd.news();
-        if (e.bounce) { banner('Reverse Uno lah!', e.text, isHuman(e.p) ? 'huat' : isHuman(e.to) ? 'bad' : 'good'); FX.burst(innerWidth / 2, innerHeight / 2, 18, 'coin'); face(e.p, '😎'); face(e.to, '😱'); if (!isHuman(e.p)) botSay(e.p, 'huat', true); }
-        else if (e.blocked) { banner('Slipper block!', e.text, isHuman(e.to) ? 'good' : 'bad'); face(e.to, '😎'); face(e.p, '😱'); }
-        else if (e.to != null && e.to >= 0) { banner(e.name + '!', e.text, isHuman(e.to) && !isHuman(e.p) ? 'bad' : 'huat'); shake(); face(e.p, '😈'); face(e.to, '😡'); if (!isHuman(e.p)) botSay(e.p, 'huat', true); }
-        else { banner(e.name + '!', e.text, 'good'); face(e.p, '🥹'); }
+        if (e.bounce) { banner('Reverse Uno lah!', e.text, isHuman(e.p) ? 'huat' : isHuman(e.to) ? 'bad' : 'good'); FX.burst(innerWidth / 2, innerHeight / 2, 18, 'coin'); face(e.p, 'smug'); face(e.to, 'shock'); if (!isHuman(e.p)) botSay(e.p, 'huat', true); }
+        else if (e.blocked) { banner('Slipper block!', e.text, isHuman(e.to) ? 'good' : 'bad'); face(e.to, 'smug'); face(e.p, 'shock'); }
+        else if (e.to != null && e.to >= 0) { banner(e.name + '!', e.text, isHuman(e.to) && !isHuman(e.p) ? 'bad' : 'huat'); shake(); face(e.p, 'smug'); face(e.to, 'angry'); if (!isHuman(e.p)) botSay(e.p, 'huat', true); }
+        else { banner(e.name + '!', e.text, 'good'); face(e.p, 'happy'); }
         await Wread(1900, 2800); renderPlayers(); break;
       }
-      case 'counter': msg(e.text); feed(e.text, e.p); face(e.p, e.add >= e.ask ? '😩' : e.add ? '🤔' : '😤'); if (e.add) Snd.coins(); else Snd.bad(); await W(700); break;
-      case 'rentOff': feed(e.text, e.p); pulse(e.i); floatAt(e.i, 'Complained!', '#2f7de1'); face(e.p, '😅'); face(e.to, '😤'); msg(e.text); await W(1100); break;
+      case 'counter': msg(e.text); feed(e.text, e.p); face(e.p, e.add >= e.ask ? 'sad' : e.add ? 'think' : 'angry'); if (e.add) Snd.coins(); else Snd.bad(); await W(700); break;
+      case 'rentOff': feed(e.text, e.p); pulse(e.i); floatAt(e.i, 'Complained!', '#2f7de1'); face(e.p, 'phew'); face(e.to, 'angry'); msg(e.text); await W(1100); break;
       case 'debt': msg(H.say(S.players[e.p].name, 'owe') + ' ' + fmt(e.amt) + ' and must raise cash.'); if (isHuman(e.p)) tip('debt', 'Not enough cash? Tap Raise cash to sell storeys or mortgage places.'); break;
-      case 'turn': hl(-1); placeAll(); renderSpot(e.p); msg(possessive(S.players[e.p].name) + ' turn'); await W(300); break;
+      case 'turn': hl(-1); placeAll(); renderSpot(e.p); if (G3) { c3('hideDice'); players3(); look3(isHuman(e.p) ? 'follow' : 'wide', { k: e.p }); if (isHuman(e.p)) { Snd.good(); c3('faceCam', e.p); } } msg(possessive(S.players[e.p].name) + ' turn'); await W(300); break;
       case 'again': msg('Doubles! ' + H.say(S.players[e.p].name, 'roll') + ' again.'); break;
       case 'over': break;
       default: break;
@@ -1009,38 +1414,209 @@ const CMD_X = {
 };
 async function act(fn, ...args) {
   if (busy) return;
-  CITY.hold = false;
+  if (isHuman(actorNow())) { recapClose(); if ($('#swap')) $('#swap').className = ''; if (G3) { spotEnd(true); if (boardOn) seeBoard(false); } }
+  CITY.hold = false; free3 = false;
   if (NET && !NET.host) { netSend({ t: 'cmd', c: cmdName(fn), a: args }); busy = true; renderActs(); return; }
-  busy = true; renderActs();
+  const id = runId; theirs = !isHuman(actorNow()); rushing = false; busy = true; clearTags(); renderActs(); if (G3 && $('#msg').classList.contains('hot')) msg('');
   try {
     const ev = fn(S, ...args) || [];
     if (NET && NET.host) netBcast({ t: 'ev', ev, S });
     await play(ev);
   } finally {
-    stageOff(); busy = false; sync(); renderAll(); placeAll(); save(); next();
+    if (id !== runId || !S) return;
+    stageOff(); busy = false; rushing = false; pace3(); sync(); renderAll(); placeAll(); save(); next();
     if (NET && NET.host) setTimeout(netDrain, 0);
   }
+}
+// ---------------- Everyone else's turns, all at once ----------------
+// Bots play until something happens that a person should see. The quiet part is shown as one lively montage:
+// pieces hop together, totals pop on their cards, and one line says what each of them did.
+const person = (s, k) => k != null && k >= 0 && !!s.players[k] && s.players[k].kind !== 'bot';
+const botPlays = (s, k) => k >= 0 && (!person(s, k) || !!(NET && NET.host && NET.auto === k));
+function loud(ev, was, s) {
+  const some = s.players.some((p) => p.kind !== 'bot' && !p.out), me = (k) => person(s, k);
+  if (s.phase === 'over') return true;
+  if (some && ((was.phase === 'auction' && was.auc && was.auc.in.some(me)) || was.phase === 'coe')) return true;
+  return ev.some((e) => {
+    switch (e.t) {
+      case 'news': case 'wild': case 'finalRound': case 'set': case 'bankrupt': case 'over': return true;
+      case 'build': return e.lvl === 5 && !e.down;
+      case 'rent': return me(e.p) || e.pain > 1 || (me(e.to) && (e.amt >= 1000 || !!e.pain)); // small rent coming in is shown inside the montage
+      case 'shield': case 'sab': case 'rentOff': case 'useItem': return me(e.p) || me(e.to);
+      case 'trade': return me(e.o.from) || me(e.o.to);
+      case 'proposal': return me(e.o && e.o.to);
+      case 'auction': case 'coeStart': return some;
+      case 'spin': return !!e.jackpot || me(e.p);
+      case 'fourDraw': return e.res.some((r) => me(r.p));
+      default: return false;
+    }
+  });
+}
+function stepBot(s) {
+  if (s.phase === 'deal' && s.proposal) return H.answerProposal(s, false) || [];
+  const k = actorOf(s), real = s.players[k].kind; s.players[k].kind = 'bot'; // a person who is away gets a bot for this turn only
+  try { return H.botStep(s) || []; } finally { s.players[k].kind = real; }
+}
+async function botsGo() {
+  if (busy || !S) return;
+  if (!NET && G3 && overlay3()) { clearTimeout(botTimer); botTimer = setTimeout(botsGo, 300); return; } // someone is studying the board: wait
+  const quiet = [], was = { turn: S.turn }, alive = S.players.filter((p) => !p.out).length;
+  let cur = S, big = null, turns = 0;
+  for (let n = 0; n < 90 && cur.phase !== 'over'; n++) {
+    if (!botPlays(cur, actorOf(cur)) || (n && miniDue(cur))) break;
+    const nx = clone(cur), ev = stepBot(nx);
+    if (loud(ev, cur, nx) || (!ev.length && nx.phase === cur.phase && nx.turn === cur.turn)) { big = { ev, S: nx }; break; }
+    quiet.push(...ev); cur = nx; turns += ev.filter((e) => e.t === 'turn').length;
+    if (turns >= alive - 1 || (NET && NET.auto != null && ev.some((e) => e.t === 'turn'))) break;
+  }
+  const id = runId; theirs = true; rushing = false; busy = true; clearTags(); renderActs(); if (G3 && $('#msg').classList.contains('hot')) msg('');
+  try {
+    if (quiet.length) { S = cur; if (NET && NET.host) netBcast({ t: 'mon', ev: quiet, was, S }); await montage(quiet, was, !big && isHuman(actorOf(cur)) && cur.phase === 'roll' && !miniDue(cur), !!big); if (id !== runId || !S) return; sync(); if (!G3) renderAll(); }
+    if (big) { S = big.S; seatKinds(); if (NET && NET.host) netBcast({ t: 'ev', ev: big.ev, S }); await play(big.ev); }
+  } finally {
+    if (id !== runId || !S) return;
+    stageOff(); busy = false; rushing = false; pace3(); sync(); renderAll(); placeAll(); save(); early = false; const q = queued; queued = null; next(); if (q && !busy && isHuman(actorNow())) q();
+    if (NET && NET.host) setTimeout(netDrain, 0);
+  }
+}
+const ROUND_EV = new Set(['newsEnd', 'rumour', 'fourDraw', 'lateSpins']);
+let MONT = null; // the players hopping right now
+async function montage(evs, was, yours, more) {
+  const id = runId;
+  const tracks = [], after = []; let cur = null, p = was.turn;
+  evs.forEach((e) => {
+    if (e.t === 'turn') { p = e.p; cur = null; return; }
+    if (ROUND_EV.has(e.t)) { after.push(e); return; }
+    if (!cur) tracks.push(cur = { p, ev: [] });
+    cur.ev.push(e);
+  });
+  fastNow = false; pace3(); hl(-1); renderDanger(); hideBanner(); aucClose();
+  if (tracks.length) {
+    MONT = new Set(tracks.map((t) => t.p));
+    PEND3 = new Map(); evs.forEach((e) => { if (e.t === 'build') { if (!PEND3.has(e.i)) PEND3.set(e.i, []); PEND3.get(e.i).push({ lvl: e.lvl, down: !!e.down }); } });
+    if (G3) { c3('hideDice'); c3('reach', null); look3('montage', { ks: [...MONT] }); players3(); }
+    recapOpen(tracks); if (yours) nap(650 / Math.min(prefs.speed, 4)).then(() => { if (busy && MONT && id === runId && !rushing) { early = true; renderActs(); } });
+    try { await Promise.all(tracks.map(async (t, n) => { await W(20 + n * 110); await track3(t, id, more); if (id === runId && S) recapLine(t, n); })); }
+    finally { PEND3 = null; MONT = null; early = false; }
+  }
+  if (id !== runId || !S) return;
+  if (isHuman(S.turn) && S.phase === 'roll') Snd.good();
+  after.forEach((e) => {
+    if (e.t === 'rumour') { feed('Kopitiam rumour for next round: ' + e.head); if (tracks.length) recapNote('rumour', 'Rumour: ' + e.head); tip('rumour', 'A rumour comes one round before the news, so you can plan. The news bar shows it.'); }
+    if (e.t === 'fourDraw') { e.res.forEach((r) => feed(r.win ? '4D ' + r.num + ' takes ' + fmt(r.win) + ' from the pool!' : '4D ' + r.num + ': ' + r.off + ' away', r.p)); const w = e.res.find((r) => r.win); if (w) recapNote('ticket', S.players[w.p].name + ' won ' + fmt(w.win) + ' at 4D'); }
+  });
+  await W(yours || !tracks.length ? 40 : more ? 220 : 200);
+}
+async function track3(t, id, more) {
+  const steps = t.ev.reduce((a, e) => a + (e.t === 'move' && !e.direct && e.from >= 0 ? (e.back ? (e.from - e.to + H.N) % H.N : (e.to - e.from + H.N) % H.N) : 0), 0), ms = Math.max(65, Math.min(140, (more ? 720 : 900) / Math.max(1, steps)));
+  for (const e of t.ev) if (id !== runId || !S) return; else switch (e.t) {
+    case 'dice': rollPop(e.p, e.d[0] + e.d[1], e.d[0] === e.d[1]); await W(90); break;
+    case 'move': {
+      if (e.direct || e.from < 0 || (prefs.watch === false)) { disp.pos[e.p] = at3[e.p] = e.to; if (G3) { if (prefs.watch === false) c3('place', e.p, e.to); else await hold3(c3('fly', e.p, e.to), 900); } else { placeTok(e.p, true); await W(150); } break; }
+      let k = e.from;
+      while (k !== e.to && id === runId) { k = e.back ? (k - 1 + H.N) % H.N : (k + 1) % H.N; disp.pos[e.p] = at3[e.p] = k; Snd.step(0.8); if (G3) await hold3(c3('hop', e.p, k, ms, 0.5), ms); else { placeTok(e.p, true); await W(ms); } }
+      c3('seat'); break;
+    }
+    case 'cash': disp.cash[e.p] += e.d; if (isHuman(e.p)) floatText(e.p, (e.d > 0 ? '+' : '-') + fmt(Math.abs(e.d)), e.d > 0 ? '#16a34a' : '#c8102e'); renderPlayers(); break;
+    case 'rent': if (isHuman(e.to)) { note3('rent', e.amt); face(e.to, 'happy'); } if (G3) c3('pay', e.p, e.to, isHuman(e.to) ? 22 : 12); if (isHuman(e.to)) Snd.coins(); else Snd.coin(); await W(120); break;
+    case 'bought': Snd.stamp(); if (G3) { tile3(e.i); boom3(e.i, 18, [S.players[e.p].color, '#ffffff', '#ffc93c']); } else { renderCells(); stampAt(e.i, 'SOLD', S.players[e.p].color); } await W(110); break;
+    case 'aucEnd': if (e.p >= 0) { if (G3) tile3(e.i); else renderCells(); } break;
+    case 'build': { const w = PEND3 && PEND3.get(e.i); if (w) w.shift(); if (G3) tile3(e.i); else renderCells(); if (!e.down) Snd.build(); await W(90); break; }
+    case 'trade': if (G3) [...e.o.give, ...e.o.get].forEach(tile3); else renderCells(); break;
+    case 'mort': if (G3) tile3(e.i); break;
+    case 'spin': case 'bigFlip': if (e.potNow != null) { disp.pot = e.potNow; renderPot(); } break;
+    case 'pot': disp.pot = e.pot; renderPot(); break;
+    default: break;
+  }
+}
+// "7" pops up on the card of whoever rolled it.
+function rollPop(k, n, dbl) {
+  const c = $('#pl' + k); if (!c) return; const old = $('.rollB', c); if (old) old.remove();
+  const d = document.createElement('span'); d.className = 'rollB' + (dbl ? ' dbl' : ''); d.innerHTML = Art.ui('die') + '<b>' + n + '</b>'; c.appendChild(d); setTimeout(() => d.remove(), 1900 / Math.min(prefs.speed, 2));
+}
+// What someone did in their turn, in a few plain words.
+const placeN = (i) => (H.SQ[i].name.length > 14 ? H.SQ[i].short : H.SQ[i].name); // recap lines stay short
+function recapText(t) {
+  const out = [], add = (w, s) => out.push({ w, s, n: out.length }), nm = (k) => (S.players[k].name === 'You' ? 'you' : isHuman(k) ? S.players[k].name : nick(S.players[k].name)), built = new Map();
+  let last = null, sold = 0;
+  t.ev.forEach((e) => {
+    if (e.t === 'dice' && e.risk && !e.risk.hit && e.risk.miss && isHuman(e.risk.miss.to) && e.risk.miss.by <= 2) add(6, 'missed your ' + placeN(e.risk.miss.i) + ' by ' + e.risk.miss.by + (e.risk.miss.by === 1 ? ' step' : ' steps'));
+    else if (e.t === 'move') last = e.to;
+    else if (e.t === 'bought') add(9, 'bought ' + placeN(e.i));
+    else if (e.t === 'aucEnd' && e.p >= 0) add(9, (e.p === t.p ? 'won ' : nm(e.p) + ' won ') + placeN(e.i) + ' at auction');
+    else if (e.t === 'build') { if (e.down) sold++; else built.set(e.i, (built.get(e.i) || 0) + 1); }
+    else if (e.t === 'rent') add(7, 'paid ' + nm(e.to) + ' ' + fmt(e.amt) + ' rent');
+    else if (e.t === 'trade') add(8, 'traded with ' + nm(e.o.from === t.p ? e.o.to : e.o.from));
+    else if (e.t === 'gambleResult' && e.yes) add(6, e.won ? 'won ' + fmt(e.prize) + ' on a lobang' : 'lost ' + fmt(e.cost) + ' on a lobang');
+    else if (e.t === 'spin') add(e.win ? 5 : 4, e.win ? 'won ' + fmt(e.win) + ' at the machine' : e.item ? 'got three kopi at the machine' : 'lost ' + fmt(e.bet) + ' at the machine');
+    else if (e.t === 'bigFlip') add(6, e.won ? 'went big and doubled it' : 'went big and lost it all');
+    else if (e.t === 'angpick') add(3, 'got ' + fmt(e.amt) + ' from the hawker uncle');
+    else if (e.t === 'sab') add(7, e.to != null && e.to >= 0 && e.to !== t.p ? 'played ' + e.name + ' on ' + nm(e.to) : 'played ' + e.name);
+    else if (e.t === 'useItem') add(5, 'used ' + e.name);
+    else if (e.t === 'stall') add(4, e.grab ? 'took a Grab' : 'waited for the train');
+    else if (e.t === 'banner' && e.text === 'Kena ICT!') add(8, 'kena ICT, off to Tekong');
+    else if (e.t === 'banner' && /Book out|Exempted/.test(e.text)) add(5, 'left Tekong');
+    else if (e.t === 'banner' && e.payday) add(2, 'collected Payday');
+    else if (e.t === 'log' && /stay/.test(e.text)) add(3, 'is stuck in Tekong');
+    else if (e.t === 'cash' && e.d <= -500 && last != null && H.SQ[last].type === 'tax') add(3, 'paid ' + fmt(-e.d) + ' ' + placeN(last).replace(' Gantry', ''));
+    else if (e.t === 'card') { const i = t.ev.indexOf(e), c = t.ev.slice(i + 1).find((x) => x.t === 'cash' && x.p === t.p); if (c) add(3, (c.d > 0 ? 'drew +' : 'drew -') + fmt(Math.abs(c.d)) + ' from ' + (e.deck === 'ang' ? 'an ang bao' : 'Kopi Talk')); }
+  });
+  if (built.size) { const n = [...built.values()].reduce((a, b) => a + b, 0); add(8, 'built ' + (n === 1 ? 'a storey' : n + ' storeys') + (built.size === 1 ? ' at ' + placeN([...built.keys()][0]) : '')); }
+  if (sold) add(4, 'sold ' + (sold === 1 ? 'a storey' : sold + ' storeys'));
+  if (!out.length) return last != null ? 'moved to ' + placeN(last) : 'took a quiet turn';
+  return out.sort((a, b) => b.w - a.w).slice(0, 2).sort((a, b) => a.n - b.n).map((x) => x.s).join(' and ');
+}
+let recapT = 0;
+function recapOpen(tracks) {
+  const el = $('#recap'); if (!el) return;
+  clearTimeout(recapT); el.innerHTML = tracks.map((t, n) => `<div id="rc${n}"><span class="tk">${Art.token(S.players[t.p].token)}</span><span><b>${esc(S.players[t.p].name)}</b> <i>rolls...</i></span></div>`).join('');
+  el.className = 'on'; msg(''); insets3();
+}
+function recapLine(t, n) {
+  const s = recapText(t), d = $('#rc' + n); feed(s[0].toUpperCase() + s.slice(1), t.p);
+  if (d) { d.classList.add('in'); $('i', d).textContent = s; }
+  recapHold();
+}
+function recapNote(icon, text) { const el = $('#recap'); if (!el || !el.classList.contains('on')) return; el.insertAdjacentHTML('beforeend', `<div class="in"><span class="tk">${Art.ui(icon)}</span><span>${esc(text)}</span></div>`); insets3(); recapHold(); }
+const recapHold = () => { clearTimeout(recapT); recapT = setTimeout(recapClose, 5200 / Math.min(prefs.speed, 2)); };
+function recapClose() { clearTimeout(recapT); const el = $('#recap'); if (el && el.classList.contains('on')) { el.className = ''; el.innerHTML = ''; insets3(); } }
+// Out of the game? See how it ends without sitting through it.
+const allOut = () => !!(S && !NET && S.phase !== 'over' && S.players.some((p) => p.kind !== 'bot') && humans() === 0);
+let endNow = false;
+function skipToEnd() {
+  endNow = true; if (busy) { rush(); return; }
+  clearTimeout(botTimer); let n = 0;
+  while (S.phase !== 'over' && n++ < 20000) stepBot(S);
+  endNow = false; sync(); renderAll(); placeAll(); next();
 }
 function next() {
   clearTimeout(botTimer);
   if (!S) return;
-  if (S.phase === 'over') { store.del(SAVE); gameOver(); return; }
+  if (tip.turn != null && S.turns !== tip.turn && $('#tip').classList.contains('show')) tipOff();
+  if (endNow && S.phase !== 'over') { skipToEnd(); return; }
+  if (S.phase === 'over') { store.del(SAVE); if (NET) dropRoom(); gameOver(); return; }
   const runsBots = !NET || NET.host;
+  if (NET) { if (NET.host) { seatKinds(); if (NET.auto != null && actorNow() !== NET.auto) NET.auto = null; } keepRoom(NET.host); }
+  if (NET && !NET.host && S.mini) { if (!mgLive) { busy = true; mgLive = { round: S.mini.round, guest: true }; mgWaitCard('The others are playing. Back in a moment.'); } return; } // came back in the middle of one
+  if (runsBots && miniDue(S)) { miniRound(); return; }
+  if (NET && NET.host && NET.auto != null) { botTimer = setTimeout(botsGo, 300); return; }
+  idleArm();
   if (S.phase === 'deal' && S.proposal) { if (isHuman(S.proposal.to)) proposalSheet(); return; }
   if (S.phase === 'auction') {
     const b = H.aucBidder(S);
-    if (isBot(b)) { if (runsBots) botTimer = setTimeout(() => act(H.botStep), 500 / (prefs.speed * BOT_X)); return; }
+    if (isBot(b)) { if (runsBots) botTimer = setTimeout(S.auc.in.some((x) => person(S, x)) ? () => act(H.botStep) : botsGo, 260 / (prefs.speed * BOT_X)); return; }
     if (isHuman(b)) auctionSheet();
     return;
   }
   if (S.phase === 'coe') {
     const b = H.coeBidder(S);
-    if (isBot(b)) { if (runsBots) botTimer = setTimeout(() => act(H.botStep), 700 / (prefs.speed * BOT_X)); return; }
+    if (isBot(b)) { if (runsBots) botTimer = setTimeout(() => act(H.botStep), 300 / (prefs.speed * BOT_X)); return; }
     if (isHuman(b)) coeSheet();
     return;
   }
   const k = S.turn;
-  if (isBot(k)) { if (runsBots) { const fresh = S.phase === 'roll' && !S.again; botTimer = setTimeout(() => act(H.botStep), (fresh ? 1100 : 650) / (prefs.speed * BOT_X)); } return; }
+  if (G3 && !isBot(k)) { rest3(); renderDanger(); if (isHuman(k)) swapCard(); }
+  if (isBot(k)) { if (runsBots) botTimer = setTimeout(botsGo, 160 / Math.min(prefs.speed, 4)); return; }
   if (!isHuman(k)) return;
   if (S.phase === 'buy') showBuy();
   else if (S.phase === 'pick') pickSheet();
@@ -1051,6 +1627,8 @@ function next() {
   else if (S.phase === 'debt') debtSheet();
   else if (S.phase === 'stall') stallSheet();
 }
+// Only a whole game can be continued; anything else is left alone until the next save replaces it.
+const okSave = (s) => !!(s && Array.isArray(s.players) && s.players.length > 1 && s.players.every((p) => p && p.name != null && Number.isFinite(p.cash)) && [s.own, s.lvl, s.mort].every((a) => Array.isArray(a) && a.length === H.N) && s.players[s.turn] && s.phase && s.phase !== 'over');
 function save() { if (S && S.phase !== 'over' && !NET) store.set(SAVE, S); }
 
 // ---------------- Modals ----------------
@@ -1061,31 +1639,38 @@ let modalCancel = null; // runs only when the player closes a sheet themselves (
 let pendingOpt = null;
 function modalOpt(o) { pendingOpt = o; } // options for the very next openModal call
 function openModal(html, bind, opt) {
+  free3 = false; if (G3) spotEnd(true);
   opt = opt || pendingOpt; pendingOpt = null;
-  modalCancel = null; hideBanner(); // a banner must never sit on top of buttons
+  modalCancel = null; if (G3) c3('hideDice'); hideBanner(); // a banner must never sit on top of buttons
   modal.classList.remove('peek');
   modal.innerHTML = html; modal.classList.add('show');
   const box = modal.firstElementChild;
   if (box && modal.dataset.soft === '1' && !(opt && opt.need)) {
-    const x = document.createElement('button'); x.className = 'mX'; x.setAttribute('aria-label', 'Close'); x.innerHTML = '&times;';
+    const x = document.createElement('button'); x.className = 'mX'; x.setAttribute('aria-label', 'Close'); x.innerHTML = Art.ui('close', true);
     x.onclick = () => { Snd.click(); dismiss(); }; box.prepend(x);
   }
   if (box && opt && (opt.need || opt.peek)) {
-    const lk = document.createElement('button'); lk.className = 'lookB'; lk.textContent = 'Look at the board';
-    lk.onclick = (e) => { e.stopPropagation(); Snd.click(); if (opt.peek) peek(); else dismiss(); }; box.appendChild(lk);
+    const lk = document.createElement('button'); lk.className = 'lookB'; lk.innerHTML = Art.ui('eye') + '<span>See board</span>';
+    lk.onclick = (e) => { e.stopPropagation(); Snd.click(); if (opt.peek) peek(); else { dismiss(); if (G3 && S) { free3 = true; seeBoard(true); } } }; box.prepend(lk);
   }
   if (bind) bind(modal);
   if (opt && opt.need && !modalCancel) modalCancel = () => msg('Still your choice. ' + opt.need + ' when you are ready.');
+  insets3();
 }
-function closeModal() { modal.classList.remove('show', 'peek'); modal.innerHTML = ''; modalCancel = null; }
+function closeModal() {
+  modal.classList.remove('show', 'peek'); modal.innerHTML = ''; modalCancel = null;
+  if (!G3) return;
+  insets3(); setTimeout(() => { if (S && !busy && !modal.classList.contains('show') && !bodyC.contains('home') && !free3) { rest3(); renderDanger(); } }, 0);
+}
 function dismiss() { const f = modalCancel; closeModal(); if (f) f(); }
 function peek() {
-  modal.classList.add('peek');
+  modal.classList.add('peek'); bodyC.add('photo'); look3('photo'); insets3();
+  const back = () => { modal.classList.remove('peek'); bodyC.remove('photo'); if (S) final3(); insets3(); };
   let pill = $('.peekPill', modal);
-  if (!pill) { pill = document.createElement('button'); pill.className = 'peekPill'; pill.textContent = 'Back to results'; pill.onclick = (e) => { e.stopPropagation(); Snd.click(); modal.classList.remove('peek'); pill.remove(); }; modal.appendChild(pill); }
+  if (!pill) { pill = document.createElement('button'); pill.className = 'peekPill'; pill.textContent = 'Back to results'; pill.onclick = (e) => { e.stopPropagation(); Snd.click(); back(); pill.remove(); }; modal.appendChild(pill); }
 }
 modal.addEventListener('click', (e) => {
-  if (modal.classList.contains('peek')) { e.stopPropagation(); modal.classList.remove('peek'); const pl = $('.peekPill', modal); if (pl) pl.remove(); return; }
+  if (modal.classList.contains('peek')) { e.stopPropagation(); modal.classList.remove('peek'); bodyC.remove('photo'); const pl = $('.peekPill', modal); if (pl) pl.remove(); return; }
   if (e.target === modal && modal.dataset.soft === '1') dismiss();
 });
 function soft(on) { modal.dataset.soft = on ? '1' : '0'; }
@@ -1099,8 +1684,9 @@ function angRow(prizes, k) {
 function pickSheet() {
   if (!S || S.phase !== 'pick' || !S.pick || picking || modal.classList.contains('show')) return;
   const pl = S.players[S.pick.p];
+  if (G3) look3('close', { k: S.pick.p });
   soft(true); modalOpt({ need: 'Tap Pick ang bao' });
-  openModal(`<div class="sheet angsheet"><h2>Makan break!</h2><p class="sub">${humans() > 1 ? esc(pl.name) + ', the' : 'The'} hawker uncle hid money in 3 ang baos. Tap one.</p>${angRow(S.pick.prizes)}<p class="angmsg"></p></div>`, (m) => {
+  openModal(`<div class="sheet angsheet"><h2>Makan break!</h2><p class="sub" style="text-align:center">${humans() > 1 ? esc(pl.name) + ', the' : 'The'} hawker uncle hid money in 3 ang baos. Tap one.</p>${angRow(S.pick.prizes)}<p class="angmsg"></p></div>`, (m) => {
     m.querySelectorAll('[data-ang]').forEach((b) => b.onclick = () => {
       if (picking || !S.pick) return;
       picking = true;
@@ -1124,38 +1710,38 @@ async function botPickShow(e) {
   if (modal.classList.contains('show') && $('.angsheet', modal)) closeModal();
 }
 
+// The title deed: colour, price, and the rent drawn as a skyline that climbs with every storey.
+const deedColor = (q) => (q.type === 'prop' ? H.GROUPS[q.group].color : q.type === 'mrt' ? H.MRT_COLORS[q.line] : q.kind === 'power' ? '#c98f00' : '#2387bd');
+function deedHead(q) {
+  const sub = q.type === 'prop' ? H.GROUPS[q.group].name : q.type === 'mrt' ? 'MRT line' : 'Utility', o = S.own[q.i], c = o >= 0 ? S.players[o].color : '';
+  return `<div class="dh${c ? ' own' : ''}" style="--g:${deedColor(q)}${c ? ';--pc:' + c + ';--pi:' + inkOn(c) : ''}"><div class="pic">${Art.sqIcon(q, H)}</div><div><h2>${esc(q.name)}</h2><small>${esc(sub)}</small></div></div>`;
+}
 function deedHTML(i) {
   const q = H.SQ[i], o = S.own[i];
-  let head, rows = '', color;
+  let bars, cur = -1, few = '';
   if (q.type === 'prop') {
-    const g = H.GROUPS[q.group]; color = g.color;
-    head = `${esc(q.name)}<small>${esc(g.name)} &middot; storey ${fmt(q.houseCost)}</small>`;
-    const labels = ['Rent', 'Full set', '1 storey', '2 storeys', '3 storeys', '4 storeys', 'Tower'];
-    const curLvl = o >= 0 ? (S.lvl[i] ? S.lvl[i] + 1 : H.groupOwned(S, q.group, o) ? 1 : 0) : -1;
-    rows = q.rents.map((_, k) => `<tr class="${k === curLvl ? 'cur' : ''}"><td>${labels[k]}</td><td>${fmt(r10(H.deedRent(S, i, k) * finalFactor()))}</td></tr>`).join('');
+    cur = o >= 0 ? (S.lvl[i] ? S.lvl[i] + 1 : H.groupOwned(S, q.group, o) ? 1 : 0) : -1;
+    bars = q.rents.map((_, k) => [['Rent', 'Full set', '1', '2', '3', '4', 'Tower'][k], r10(H.deedRent(S, i, k) * finalFactor())]);
   } else if (q.type === 'mrt') {
-    color = H.MRT_COLORS[q.line]; head = `${esc(q.name)}<small>MRT line</small>`;
-    const n = o >= 0 ? H.SQ.filter((x) => x.type === 'mrt' && S.own[x.i] === o).length : 0;
-    rows = [1, 2, 3, 4].map((k) => `<tr class="${k === n ? 'cur' : ''}"><td>Own ${k} line${k > 1 ? 's' : ''}</td><td>${fmt(r10(H.MRT_RENT[k] * finalFactor()))}</td></tr>`).join('');
-  } else {
-    color = q.kind === 'power' ? '#e0a800' : '#3aa7e0'; head = `${esc(q.name)}<small>Utility</small>`;
-    rows = `<tr><td>Own 1</td><td>dice × ${fmt(40 * finalFactor())}</td></tr><tr><td>Own both</td><td>dice × ${fmt(100 * finalFactor())}</td></tr>`;
-  }
-  if (H.finalRound(S) || S.news?.g?.includes(q.group)) head += '<small>Current rent modifiers included</small>';
-  const mortRow = `<tr><td>Mortgage</td><td>${fmt(H.mortValue(i))}</td></tr>`;
-  return `<div class="card"><div class="hd" style="background:${color}">${head}</div><table>${rows}${mortRow}</table></div>`;
+    cur = o >= 0 ? H.SQ.filter((x) => x.type === 'mrt' && S.own[x.i] === o).length - 1 : -1;
+    bars = [1, 2, 3, 4].map((k) => [k + (k > 1 ? ' lines' : ' line'), r10(H.MRT_RENT[k] * finalFactor())]);
+  } else { few = ' few'; bars = [['Own 1', 40 * finalFactor()], ['Own both', 100 * finalFactor()]]; }
+  const top = Math.max(...bars.map((x) => x[1]));
+  const notes = [q.type === 'prop' ? 'Each storey costs <b>' + fmt(q.houseCost) + '</b>.' : q.type === 'util' ? 'Rent is the dice total times this.' : 'Own more lines, collect more on every one.', 'Mortgage value <b>' + fmt(H.mortValue(i)) + '</b>.'];
+  if (H.finalRound(S) || S.news?.g?.includes(q.group)) notes.push('Current rent modifiers included.');
+  return `<div class="lad${few}" style="--g:${S.players[o >= 0 ? o : Math.max(0, isHuman(S.turn) ? S.turn : 0)].color}">${bars.map(([l, v], k) => `<div class="${k === cur ? 'cur' : ''}"><b>${q.type === 'util' ? 'x ' : ''}${fmt(v)}</b><i style="--h:${Math.max(3, Math.round(92 * v / top))}px"></i>${l}</div>`).join('')}</div><p class="dnote">${notes.join(' ')}</p>`;
 }
+// Who holds the rest of the set, and what this place would add for you.
 function setSummary(q, buying) {
   if (q.type !== 'prop') return '';
   const k = S.turn, ids = H.GROUP_SQ[q.group];
   const projected = buying ? { ...S, own: S.own.slice() } : S;
   if (buying) projected.own[q.i] = k;
-  const missing = ids.filter(i => projected.own[i] !== k);
-  const names = missing.map(i => esc(H.SQ[i].short) + (S.own[i] >= 0 ? ' (' + esc(S.players[S.own[i]].name) + ')' : ''));
+  const missing = ids.filter((i) => projected.own[i] !== k);
   const delta = buying ? H.income(projected, k) - H.income(S, k) : H.lease(S, q.i);
-  return `<div class="setNote"><b>${buying ? 'After buying' : 'Your set'} · ${ids.length - missing.length}/${ids.length}</b>
-    ${names.length ? 'Need ' + names.join(', ') : 'Full set! Base rent doubles.'}
-    ${delta ? '<strong>+' + fmt(delta) + '/round' + (buying ? ' for your portfolio' : ' on this lot') + '</strong>' : ''}</div>`;
+  const who = (i) => projected.own[i];
+  return `<div class="sets">${ids.map((i) => `<span class="${who(i) >= 0 ? 'has' : ''}"${who(i) >= 0 ? ` style="--pc:${S.players[who(i)].color};--pi:${inkOn(S.players[who(i)].color)}"` : ''}><i>${who(i) >= 0 ? Art.token(S.players[who(i)].token) : ''}</i>${esc(SHORT(H.SQ[i]))}</span>`).join('')}</div>
+    <p class="dnote">${missing.length ? (buying ? 'After buying you hold ' : 'You hold ') + (ids.length - missing.length) + ' of ' + ids.length + '. A full set doubles the rent and lets you build.' : 'Full set! Base rent doubles, and you can build.'}${delta ? ' <strong>+' + fmt(delta) + '/round' + (buying ? ' for your portfolio' : ' on this lot') + '.</strong>' : ''}</p>`;
 }
 const myBail = () => { const k = S.players.findIndex((p, j) => isHuman(j)); return isHuman(S.turn) ? S.turn : Math.max(0, k); };
 function showSquare(i) {
@@ -1163,9 +1749,9 @@ function showSquare(i) {
   const q = H.SQ[i];
   if (H.BUYABLE(q)) {
     const o = S.own[i];
-    const who = o >= 0 ? `Owned by <b>${esc(S.players[o].name)}</b>${S.mort[i] ? ' (mortgaged)' : ''}` : 'Nobody owns this yet.';
-    soft(true);
-    openModal(`<div class="sheet"><div class="deed">${deedHTML(i)}<div class="side"><div><div class="pic">${Art.sqIcon(q, H)}</div><p>Price <b>${fmt(q.price)}</b></p><p>${who}</p>${setSummary(q, false)}</div><button class="big" id="x">Close</button></div></div></div>`, (m) => { $('#x', m).onclick = closeModal; });
+    const who = o >= 0 ? `<p class="whose">Owned by ${ownTag(o, S.players[o].name === 'You' ? 'you' : '')}${S.mort[i] ? ' <b>Mortgaged, no rent</b>' : ` <span>Rent <b>${fmt(H.landingRent(S, i, 7))}</b></span>`}</p>` : `<p class="whose"><b class="sale">For sale</b> <span>Nobody owns this yet.</span></p>`;
+    soft(true); if (G3) look3('tile', { i });
+    openModal(`<div class="sheet deed">${deedHead(q)}${who}${o >= 0 ? '' : `<div class="dp"><div class="pricebig">${fmt(q.price)}</div></div>`}${deedHTML(i)}${setSummary(q, false)}<div class="row"><button class="big" id="x">Close</button></div></div>`, (m) => { $('#x', m).onclick = closeModal; });
     return;
   }
   const info = {
@@ -1178,30 +1764,31 @@ function showSquare(i) {
     kopi: 'Draw a Kopi Talk card. Uncle\'s gossip sends you places.',
   }[q.type];
   soft(true);
-  openModal(`<div class="sheet" style="max-width:360px;text-align:center"><div style="width:80px;height:80px;margin:0 auto">${Art.sqIcon(q, H)}</div><h2>${esc(q.name)}</h2><p>${esc(info)}</p><button class="big" id="x">Close</button></div>`, (m) => { $('#x', m).onclick = closeModal; });
+  if (G3) look3('tile', { i });
+  openModal(`<div class="cardbox kopi" style="${q.type === 'ang' || q.type === 'gotekong' ? 'background:linear-gradient(#cf1c31,#8e1220)' : ''}"><div class="med">${Art.sqIcon(q, H)}</div><h3>${esc(q.name)}</h3><p>${esc(info)}</p><button class="big" id="x">Close</button></div>`, (m) => { $('#x', m).onclick = closeModal; });
 }
 function showBuy() {
   if (S.phase !== 'buy' || !isHuman(S.turn)) return;
   const p = S.players[S.turn], i = p.pos, q = H.SQ[i], price = H.priceFor(S, S.turn, i);
   const can = p.cash >= price;
   soft(true);
-  openModal(`<div class="sheet"><div class="deed">${deedHTML(i)}<div class="side"><div><div class="pic">${Art.sqIcon(q, H)}</div><h2>${esc(q.name)}</h2><div class="pricebig">${fmt(price)}${price < q.price ? ` <small class="was">${fmt(q.price)}</small>` : ''}</div><p>${can ? fmt(p.cash - price) + ' cash left after buying' : 'Short by ' + fmt(price - p.cash) + '. Mortgage or sell first.'}</p>${setSummary(q, true)}${S.auctions ? '<p><small>If you pass, everyone bids for it in an auction, you included.</small></p>' : ''}</div><div class="row"><button class="big" id="yes"${can ? '' : ' disabled'}>Buy ${fmt(price)}</button><button class="alt" id="no">${S.auctions ? 'Pass to auction' : 'Pass'}</button>${can ? '' : '<button class="alt" id="mg">My property</button>'}<button class="alt" id="see">See board</button></div></div></div></div>`, (m) => {
+  if (G3) look3('tile', { i });
+  openModal(`<div class="sheet deed">${deedHead(q)}<div class="dp"><div class="pricebig">${fmt(price)}${price < q.price ? ` <small class="was">${fmt(q.price)}</small>` : ''}</div><span${can ? '' : ' class="short"'}>${can ? '<b>' + fmt(p.cash - price) + '</b> cash left after buying' : 'Short by <b>' + fmt(price - p.cash) + '</b>. Mortgage or sell first.'}</span></div>${deedHTML(i)}${setSummary(q, true)}${S.auctions ? '<p class="dnote">If you pass, everyone bids for it in an auction, you included.</p>' : ''}<div class="row foot"><button class="alt" id="no">${S.auctions ? 'Pass to auction' : 'Pass'}</button>${can ? '' : '<button class="alt" id="mg">My property</button>'}<button class="big" id="yes" style="flex-grow:3"${can ? '' : ' disabled'}>Buy ${fmt(price)}</button></div></div>`, (m) => {
     $('#yes', m).onclick = () => { closeModal(); act(H.buy); };
     $('#no', m).onclick = () => { closeModal(); act(H.decline); };
     const mg = $('#mg', m); if (mg) mg.onclick = () => { closeModal(); manage(() => showBuy()); };
-    $('#see', m).onclick = () => { closeModal(); hl(i); };
     modalCancel = () => msg('Still your choice. Tap Buy or Pass when you are ready.');
   });
 }
 function showNews(e) {
   return new Promise((res) => {
-    const icon = Art.svg(e.jacket ? Art.ICON.jacket() : Art.ICON.news());
+    const icon = Art.newsPic(e.wild ? e.kind : e.idx);
     soft(false);
-    openModal(`<div class="cardbox news ${e.wild ? 'wild' : e.good ? 'up' : 'down'}"><div class="brk">${e.wild ? 'Once in a blue moon' : 'Breaking news'}</div>${icon}<h3>${esc(e.head)}</h3><p>${esc(e.text)}</p>${!e.wild && H.NEWS[e.idx] && H.NEWS[e.idx].g ? `<p class="lasts">Lasts ${H.NEWS_ROUNDS} rounds</p>` : ''}<button class="big" id="ok">${e.good ? 'Huat!' : 'Wah lau'}</button></div>`, (m) => {
+    openModal(`<div class="cardbox news ${e.wild ? 'wild' : e.good ? 'up' : 'down'}"><div class="brk">${e.wild ? 'Once in a blue moon' : 'Breaking news'}</div>${icon}<h3>${esc(e.head)}</h3><p>${esc(e.text)}</p>${!e.wild && H.NEWS[e.idx] && H.NEWS[e.idx].g ? `<p class="lasts">${H.NEWS[e.idx].g.map((g) => `<i style="background:${H.GROUPS[g].color}"></i>`).join('')}Lasts ${H.NEWS_ROUNDS} rounds ${Art.ui(e.good ? 'up' : 'down')}</p>` : ''}<button class="big" id="ok">${e.good ? 'Huat!' : 'Wah lau'}</button></div>`, (m) => {
       let t = 0;
       const done = () => { clearTimeout(t); closeModal(); res(); };
       $('#ok', m).onclick = done;
-      if (prefs.speed >= 100) t = setTimeout(done, 4200 / prefs.speed);
+      if (prefs.speed >= 100 || NET) t = setTimeout(done, NET ? 9000 : 4200 / prefs.speed); // online, nobody waits for one phone
     });
   });
 }
@@ -1209,6 +1796,11 @@ function renderTicker() {
   const el = $('#ticker'); if (!el || !S) return;
   const n = S.news && H.NEWS[S.news.idx], r = S.rumour != null && H.NEWS[S.rumour];
   el.classList.toggle('on', !!(n || r));
+  if (G3) {
+    const g = (n && n.g) || [];
+    el.innerHTML = n ? Art.ui('news') + `<span class="dots">${g.map((x) => `<i style="background:${H.GROUPS[x].color}"></i>`).join('')}</span><span class="${n.m > 1 ? 'up' : 'dn'}">${n.m > 1 ? 'x2' : 'half'}</span>` : r ? Art.ui('rumour') + '<span>Rumour</span>' : '';
+    return;
+  }
   const left = n ? Math.max(1, S.news.until - S.round) : 0;
   el.innerHTML = (n ? `<span class="tk2">${Art.svg(n.jacket ? Art.ICON.jacket() : Art.ICON.news())}</span><span class="nt">${esc(n.text.replace(/^"[^"]*" /, ''))} <i class="tkl">${left} round${left > 1 ? 's' : ''} left</i></span>` : '')
     + (r ? `<span class="rum"><b>Rumour, next round:</b> ${esc(r.head)}</span>` : '');
@@ -1223,6 +1815,8 @@ const TALK = {
   heng: ['Heng ah! Almost die.', 'Phew. My heart cannot take it.', 'Siam! Cannot catch me.', 'Ah Gong bless me one.', 'Next time I take bus.'],
   huat: ['Huat ah!!!', 'Wah, today my lucky day.', 'Ong ah! Ong ah!'],
   ang: ['Free money, I take!', 'Hawker uncle so generous.', 'Can buy chicken rice for one year.', 'Small small also money.'],
+  blocked: ['Wah, got shield also?', 'Never mind, next time confirm kena.', 'Cheat one lah!'],
+  lost: ['Uncle, you say confirm one!', 'Never mind, act cool.', 'My money... gone already.'],
   boss: ['Estate Boss reporting for duty.', 'Whole estate mine. Pay rent or sleep at void deck.', 'Call me Landlord-sama.', 'This one generational wealth already.', 'Kneel before your landlord.'],
 };
 let lastTalk = 0;
@@ -1232,24 +1826,44 @@ function botSay(k, kind, force) {
   if (!force && (now - lastTalk < 3500 / prefs.speed || Math.random() > 0.65)) return;
   lastTalk = now;
   const pool = TALK[kind], line = pool[Math.floor(Math.random() * pool.length)];
-  botTalk(k, line);
+  botTalk(k, line, kind);
 }
-function botTalk(k, line) {
+function botTalk(k, line, kind) {
   if (!S || k == null || !isBot(k)) return;
-  lastTalk = Date.now();
+  lastTalk = Date.now(); feed('"' + line + '"', k);
+  if (G3) { talk3(k, line, kind); return; }
   const pl = $('#pl' + k); if (!pl) return;
   pl.querySelectorAll('.bub').forEach((b) => b.remove());
   const b = document.createElement('div');
   b.className = 'bub'; b.textContent = line; pl.appendChild(b); Snd.talk();
-  feed('"' + line + '"', k);
   setTimeout(() => b.remove(), 4200 / Math.max(1, prefs.speed / 2));
+}
+let TALKING = null;
+function talkOff() { if (!TALKING) return; TALKING = null; const el = $('#talk'); if (el) el.className = ''; }
+const talkBusy = () => modal.classList.contains('show') || ($('#banner').classList.contains('show') && !$('#banner').classList.contains('bye'));
+function talk3(k, line, kind, tries = 0) {
+  const el = $('#talk'); if (!el || !S || !S.players[k]) return;
+  const me = { k, kind }; if (talkBusy() || !c3('screen', k)?.on) { if (tries < 5) setTimeout(() => { if (!TALKING) talk3(k, line, kind, tries + 1); }, 550); return; }
+  TALKING = me; el.style.setProperty('--pc', S.players[k].color); el.style.setProperty('--pi', inkOn(S.players[k].color)); el.innerHTML = `<b>${esc(nick(S.players[k].name))}</b>${esc(line)}`; el.className = 'mea';
+  const w = el.offsetWidth, h = el.offsetHeight, end = Date.now() + (1500 + line.length * 45) / Math.min(prefs.speed, 2); let first = true;
+  const put = () => {
+    if (TALKING !== me) return; const p = c3('screen', k), t = $('#hudT'), l = $('#hudL');
+    if (Date.now() > end || !p || !p.on || !S || talkBusy()) { talkOff(); return; }
+    const top = (t ? t.getBoundingClientRect().bottom : 0) + 8, low = (l ? l.getBoundingClientRect().top : innerHeight) - 8;
+    let x = Math.max(10, Math.min(innerWidth - w - 10, p.x - w * 0.5)), y = p.y - h - 16, cls = 'on';
+    if (y < top) { y = p.y - h * 0.4; x = p.x > innerWidth / 2 ? p.x - w - 44 : p.x + 44; cls = 'on side'; }
+    if (x < 6 || x + w > innerWidth - 6 || y < top || y + h > low) { talkOff(); return; }
+    el.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px)`; el.style.setProperty('--bx', Math.max(18, Math.min(w - 18, p.x - x)) + 'px'); el.className = cls + (p.x < x ? ' r' : '');
+    if (first) { first = false; Snd.talk(); } requestAnimationFrame(put);
+  };
+  put();
 }
 function showCard(e) {
   return new Promise((res) => {
     const human = isHuman(e.p);
     const icon = Art.svg(e.deck === 'ang' ? Art.ICON.ang() : Art.ICON.kopi());
     soft(false);
-    openModal(`<div class="cardbox ${e.deck}">${icon}<h3>${e.deck === 'ang' ? 'Ang Bao' : 'Kopi Talk'}</h3><p>${esc(e.text)}</p><button class="big" id="ok">${human ? 'Ok' : 'Ok'}</button></div>`, (m) => {
+    openModal(`<div class="cardbox ${e.deck}">${icon}<h3>${e.deck === 'ang' ? 'Ang Bao' : 'Kopi Talk'}</h3>${humans() > 1 || !human ? `<small>For ${esc(S.players[e.p].name)}</small>` : ''}<p>${esc(e.text)}</p><button class="big" id="ok">${human ? 'Ok' : 'Ok'}</button></div>`, (m) => {
       let t = 0;
       const done = () => { clearTimeout(t); closeModal(); res(); };
       $('#ok', m).onclick = done;
@@ -1263,7 +1877,7 @@ function manage(after) {
   const k = S.turn, p = S.players[k];
   if (!isHuman(k)) return;
   const mine = H.SQ.filter((q) => S.own[q.i] === k);
-  const btn = (id, label, ok) => `<button data-a="${id}"${ok ? '' : ' disabled'}>${label}</button>`;
+  const btn = (id, label, ok) => `<button data-a="${id}"${ok ? '' : ' disabled'}>${label}</button>`, pips = (l) => (l ? `<span class="pips${l === 5 ? ' top' : ''}">${'<i></i>'.repeat(l)}</span>` : '');
   const rows = mine.map((q) => {
     const i = q.i, col = q.type === 'prop' ? H.GROUPS[q.group].color : q.type === 'mrt' ? H.MRT_COLORS[q.line] : '#999';
     const lvl = S.lvl[i];
@@ -1272,8 +1886,8 @@ function manage(after) {
       const group = H.GROUP_SQ[q.group], owned = group.filter(j => S.own[j] === k);
       if (owned[0] === i) {
         const plan = H.setPlan(S, q.group);
-        const missing = group.filter(j => S.own[j] !== k).map(j => esc(H.SQ[j].short) + (S.own[j] >= 0 ? ' (' + esc(S.players[S.own[j]].name) + ')' : ''));
-        heading = `<div class="setHead"><div><b>${H.GROUPS[q.group].name} · ${owned.length}/${group.length}</b>
+        const missing = group.filter(j => S.own[j] !== k).map(j => esc(SHORT(H.SQ[j])) + (S.own[j] >= 0 ? ' (' + esc(S.players[S.own[j]].name) + ')' : ''));
+        heading = `<div class="setHead" style="--g:${col}"><div><b>${H.GROUPS[q.group].name} · ${owned.length}/${group.length}</b>
           ${missing.length ? '<small>Need ' + missing.join(', ') + '</small>' : ''}</div>
           ${plan && plan.targets.length > 1 ? btn('g' + q.group, 'Build on ' + plan.targets.length + ' · ' + fmt(plan.cost), plan.affordable) : ''}</div>`;
       }
@@ -1286,11 +1900,12 @@ function manage(after) {
       if (lvl) b += btn('s' + i, 'Sell +' + fmt(q.houseCost / 2), H.canSell(S, i, k));
     }
     if (!lvl) b += S.mort[i] ? btn('u' + i, 'Redeem ' + fmt(H.unmortCost(i)), H.canUnmortgage(S, i, k) && S.phase !== 'debt') : btn('m' + i, 'Mortgage +' + fmt(H.mortValue(i)), H.canMortgage(S, i, k));
-    return `${heading}<div class="li lot" style="border-left-color:${col}"><div class="t"><b>${esc(q.name)}${S.mort[i] ? ' (mortgaged)' : ''}</b><small>${sub}${rent ? ' &middot; rent ' + fmt(rent) : ''}${H.lease(S, i) ? ' · +' + fmt(H.lease(S, i)) + '/round' : ''}</small></div>${b}</div>`;
+    const pic = q.type === 'prop' && lvl ? Art.building(lvl, p.color) : Art.sqIcon(q, H);
+    return `${heading}<div class="li lot${S.mort[i] ? ' mort' : ''}" style="border-left-color:${p.color}"><span class="bl">${pic}</span><div class="t"><b>${esc(q.name)}${pips(lvl)}</b><small>${S.mort[i] ? 'Mortgaged, no rent' : sub}${rent ? ' &middot; rent ' + fmt(rent) : ''}${H.lease(S, i) ? ' &middot; +' + fmt(H.lease(S, i)) + '/round' : ''}</small></div>${b}</div>`;
   }).join('');
-  const debt = S.phase === 'debt' && S.debt ? `<p><b>You owe ${fmt(S.debt.amt)}.</b> Cash ${fmt(p.cash)}.</p>` : '';
+  const debt = S.phase === 'debt' && S.debt ? `<p class="owe"><b>You owe ${fmt(S.debt.amt)}.</b> Cash ${fmt(p.cash)}.</p>` : '';
   soft(true);
-  openModal(`<div class="sheet"><h2>${esc(possessive(p.name))} property</h2>${debt}<p>Cash <b>${fmt(p.cash)}</b> · Worth <b>${fmt(H.netWorth(S,k))}</b>${S.steady ? ' · Leases <b>+' + fmt(H.income(S,k)) + '/round</b>' : ''}</p><p>Build evenly across a full set. Sell storeys for half price.</p><div class="list">${rows || '<p>No property yet. Go buy something lah!</p>'}</div><div class="row"><button class="big" id="x">${S.phase === 'debt' ? 'Back' : 'Done'}</button></div></div>`, (m) => {
+  openModal(`<div class="sheet half"><h2>${esc(possessive(p.name))} property</h2>${debt}<div class="purse"><span>Cash<b>${fmt(p.cash)}</b></span><span>Worth<b>${fmt(H.netWorth(S, k))}</b></span>${S.steady ? '<span>Leases<b>+' + fmt(H.income(S, k)) + '/round</b></span>' : ''}</div>${rows ? '<p class="hintc">Build evenly across a full set. Sell storeys for half price.</p>' : ''}<div class="list">${rows || `<div class="empty">${Art.ui('house')}<p>No property yet. Go buy something lah!</p></div>`}</div><div class="row foot"><button class="big" id="x">${S.phase === 'debt' ? 'Back' : 'Done'}</button></div></div>`, (m) => {
     const back = () => { showBuilt(); if (after) after(); else if (S.phase === 'debt') debtSheet(); };
     modalCancel = back;
     $('#x', m).onclick = () => { closeModal(); back(); };
@@ -1302,24 +1917,30 @@ function manage(after) {
       const ev = a[0] === 'g' ? H.buildSet(S, a.slice(1)) : fn(S, i, k);
       if (NET) netBcast({ t: 'st', S });
       ev.forEach((e) => { if (e.t === 'cash') floatText(k, (e.d > 0 ? '+' : '-') + fmt(Math.abs(e.d)), e.d > 0 ? '#16a34a' : '#c8102e'); });
-      if (a[0] === 'b' || a[0] === 'g') { Snd.build(); CITY.hold = true; ev.filter(e => e.t === 'build').forEach(e => BUILT.set(e.i, e.lvl)); } else Snd.coin();
+      if (a[0] === 'b' || a[0] === 'g') { Snd.build(); if (!G3) CITY.hold = true; else { const x = ev.find((q) => q.t === 'build'); if (x) { look3('tile', { i: x.i }); setTimeout(() => boom3(x.i, 40), 420); } } ev.filter(e => e.t === 'build').forEach(e => { BUILT.set(e.i, e.lvl); if (e.lvl === 5) note3('tower'); }); } else Snd.coin();
       sync(); renderCells(); renderPlayers(); save();
-      manage(after);
+      manage(after); if ($('.sheet', m)) $('.sheet', m).style.animation = 'none';
       $('.sheet', m).scrollTop = scroll;
     });
   });
+}
+let soldNote = '';
+function soldSay(ev) {
+  const down = new Map(), mt = []; ev.forEach((e) => { if (e.t === 'build' && e.down) down.set(e.i, (down.get(e.i) || 0) + 1); else if (e.t === 'mort' && e.on) mt.push(SHORT(H.SQ[e.i])); });
+  const a = [...down].map(([i, n]) => n + (n === 1 ? ' storey' : ' storeys') + ' at ' + SHORT(H.SQ[i])), some = (l) => (l.length > 3 ? l.slice(0, 3).join(', ') + ' and ' + (l.length - 3) + ' more' : l.join(', '));
+  return [a.length ? 'Sold ' + some(a) + '.' : '', mt.length ? 'Mortgaged ' + some(mt) + '.' : ''].filter(Boolean).join(' ');
 }
 function debtSheet() {
   if (S.phase !== 'debt' || !S.debt || !isHuman(S.debt.p)) return;
   const d = S.debt, p = S.players[d.p];
   const to = d.to >= 0 ? S.players[d.to].name : 'the bank';
   soft(true); modalOpt({ need: 'Tap Raise cash' });
-  openModal(`<div class="sheet" style="max-width:420px"><h2>Aiyo, not enough cash!</h2><p>You owe <b>${fmt(d.amt)}</b> to ${esc(to)} for ${esc(d.reason)}. You have <b>${fmt(p.cash)}</b>.</p><p>Sell storeys or mortgage property to raise the rest.</p><div class="row"><button class="big" id="pay"${p.cash >= d.amt ? '' : ' disabled'}>Pay ${fmt(d.amt)}</button><button class="alt" id="mg">My property</button><button class="alt" id="auto">Raise it for me</button></div><div class="row"><button class="alt" id="gg" style="color:#555">Declare bankrupt</button></div></div>`, (m) => {
-    $('#pay', m).onclick = () => { closeModal(); act(H.payDebt); };
+  openModal(`<div class="sheet"><h2>Aiyo, not enough cash!</h2><p>You owe <b>${fmt(d.amt)}</b> to ${esc(to)} for ${esc(d.reason)}.</p><div class="purse"><span>You owe<b style="color:#c4162a">${fmt(d.amt)}</b></span><span>You have<b>${fmt(p.cash)}</b></span></div>${soldNote ? `<p class="setNote"><b>To raise the cash</b>${esc(soldNote)}</p>` : p.cash >= d.amt ? '' : '<p>Sell storeys or mortgage property to raise the rest.</p>'}<div class="row"><button class="big" id="pay" style="flex-basis:100%"${p.cash >= d.amt ? '' : ' disabled'}>Pay ${fmt(d.amt)}</button><button class="alt" id="mg">My property</button><button class="alt" id="auto">Raise it for me</button></div><div class="row"><button class="ghost" id="gg" style="background:none;color:#765040;box-shadow:inset 0 0 0 2px #ecd7b0">Declare bankrupt</button></div></div>`, (m) => {
+    $('#pay', m).onclick = () => { closeModal(); if (soldNote) { slip('receipt', 'Paid.', soldNote, 'good'); feed(soldNote, d.p); soldNote = ''; } act(H.payDebt); };
     $('#mg', m).onclick = () => { closeModal(); manage(); };
     $('#auto', m).onclick = () => {
       if (NET && !NET.host) { NET.onState = debtSheet; netSend({ t: 'auto' }); return; }
-      H.autoRaise(S, d.p, d.amt, []); if (NET) netBcast({ t: 'st', S }); sync(); renderAll(); save(); debtSheet();
+      const rv = []; H.autoRaise(S, d.p, d.amt, rv); soldNote = soldSay(rv); if (NET) netBcast({ t: 'st', S }); sync(); renderAll(); save(); debtSheet();
     };
     $('#gg', m).onclick = () => { closeModal(); act(H.giveUp); };
   });
@@ -1343,16 +1964,45 @@ function dealNotes(o, me) {
 function proposalSheet() {
   const o = S.proposal, from = S.players[o.from], me = S.players[o.to];
   const names = (a) => a.map((i) => esc(H.SQ[i].name)).join(', ');
-  const getsLine = o.give.length ? `<p>You get <b>${names(o.give)}</b>${o.cashGive ? ' and <b>' + fmt(o.cashGive) + '</b>' : ''}.</p>` : `<p>You get <b>${fmt(o.cashGive)}</b> cash.</p>`;
+  const getsLine = (o.give.length ? names(o.give) + (o.cashGive ? ' and ' : '') : '') + (o.cashGive ? fmt(o.cashGive) + (o.give.length ? '' : ' cash') : '');
   const lines = ['Bro, I need this one to complete my set. Help lah!', 'Eh, you sell me this, I treat you kopi.', 'Swee deal for you. Confirm plus chop.', 'Sell to me lah, you keep it also no use.'];
   soft(true); modalOpt({ need: 'Tap See the offer' });
-  openModal(`<div class="sheet" style="max-width:440px"><div class="row" style="margin:0"><div style="width:44px;height:44px">${Art.token(from.token)}</div><h2 style="margin:0">${esc(from.name)} wants a deal</h2></div><div class="reply">"${esc(o.reply || lines[(S.turns + o.get[0]) % lines.length])}"</div>${humans() > 1 ? '<p>' + esc(me.name) + ', this offer is for you.</p>' : ''}<p>They want <b>${names(o.get)}</b> <small>(list price ${fmt(o.get.reduce((v, i) => v + H.SQ[i].price, 0))})</small>.</p>${getsLine}${dealNotes(o, o.to)}${o.countered ? '' : `<p class="haggleAsk"><b>Want more?</b> Ask ${esc(from.name)} to add cash. You get one try.</p><div class="haggle">${H.COUNTER_ASKS.map((x) => `<button data-x="${x}">Ask ${fmt(x)} more</button>`).join('')}</div>`}<div class="row"><button class="big" id="y">Deal</button><button class="alt" id="n">No thanks</button></div></div>`, (m) => {
+  if (G3) look3('over');
+  openModal(`<div class="sheet"><h2 class="sh2"><span class="tk">${Art.token(from.token)}</span><span>${esc(from.name)} wants a deal</span></h2><div class="reply">"${esc(o.reply || lines[(S.turns + o.get[0]) % lines.length])}"</div>${humans() > 1 ? '<p>' + esc(me.name) + ', this offer is for you.</p>' : ''}<div class="swapv"><div><small>They want</small><b>${names(o.get)}</b><small>List price ${fmt(o.get.reduce((v, i) => v + H.SQ[i].price, 0))}</small></div>${Art.ui('swap')}<div><small>You get</small><b>${getsLine}</b></div></div>${dealNotes(o, o.to)}${o.countered ? '' : `<p class="haggleAsk"><b>Want more?</b> Ask ${esc(from.name)} to add cash. You get one try.</p><div class="haggle">${H.COUNTER_ASKS.map((x) => `<button data-x="${x}">Ask ${fmt(x)} more</button>`).join('')}</div>`}<div class="row foot"><button class="alt" id="n">No thanks</button><button class="big" id="y">Deal</button></div></div>`, (m) => {
     m.querySelectorAll('[data-x]').forEach((b) => b.onclick = () => { closeModal(); act(H.counterProposal, +b.dataset.x); });
     $('#y', m).onclick = () => { closeModal(); act(H.answerProposal, true); };
     $('#n', m).onclick = () => { closeModal(); act(H.answerProposal, false); };
   });
 }
 
+// Looks for a deal a bot would say yes to that finishes one of your sets: the cheapest one, with you paying the least.
+function goodDeal(k) {
+  if (!S || !person(S, k)) return null; const out = [], me = S.players[k];
+  const spare = H.SQ.filter((q) => S.own[q.i] === k && (q.type !== 'prop' || (H.GROUP_SQ[q.group].every((j) => S.lvl[j] === 0) && H.GROUP_SQ[q.group].filter((j) => S.own[j] === k).length < H.GROUP_SQ[q.group].length - 1)));
+  for (const g in H.GROUP_SQ) {
+    const ids = H.GROUP_SQ[g], miss = ids.filter((i) => S.own[i] !== k); if (miss.length !== 1 || ids.some((i) => S.lvl[i])) continue;
+    const i = miss[0], to = S.own[i]; if (to < 0 || !isBot(to) || S.players[to].out || H.groupOwned(S, g, to)) continue;
+    for (const gv of [[], ...spare.map((q) => [q.i])]) {
+      const o = { from: k, to, give: gv, get: [i], cashGive: 0, cashGet: 0 }; let r = gv.length || true ? H.botJudge(S, o) : null;
+      if (r && !r.ok && r.ask > 0) { o.cashGive = Math.ceil(r.ask / 50) * 50; if (o.cashGive > me.cash * 0.6) continue; r = H.botJudge(S, o); }
+      if (!r || !r.ok || !H.tradeValid(S, o) || setsMade(o).some((x) => x.who === to)) continue;
+      out.push({ o, g, cost: o.cashGive + gv.reduce((v, j) => v + H.SQ[j].price * 1.1, 0) });
+    }
+  }
+  return out.sort((a, b) => a.cost - b.cost)[0] || null;
+}
+const dealSay = (o) => o.give.map((i) => SHORT(H.SQ[i])).concat(o.cashGive ? [fmt(o.cashGive)] : []).join(' + ');
+// Now and then, on a calm turn, one card offers that deal. Never while in danger or in debt.
+function swapCard() {
+  const el = $('#swap'); if (!el) return; el.className = ''; el.innerHTML = '';
+  if (!G3 || !S || busy || S.phase !== 'roll' || S.again || !isHuman(S.turn) || modal.classList.contains('show')) return;
+  const k = S.turn, p = S.players[k], seen = S.swapAt || (S.swapAt = {}); if (p.jail || p.out || (seen[k] && S.round - seen[k] < 2 && seen[k] !== S.round)) return;
+  if (S.swapNo === S.round * 10 + k) return; const risk = dangerNow(); if (risk && risk.chance >= ALARM) return;
+  const d = goodDeal(k); if (!d) return; seen[k] = S.round; const to = S.players[d.o.to];
+  el.innerHTML = `<span class="tk">${Art.token(to.token)}</span><div><b>${d.o.give.length ? 'Swap with ' + esc(nick(to.name)) : 'Buy ' + esc(SHORT(H.SQ[d.o.get[0]])) + ' from ' + esc(nick(to.name))} to finish ${esc(H.GROUPS[d.g].name)}?</b><small>You give ${esc(dealSay(d.o))}${d.o.give.length ? ' for ' + esc(SHORT(H.SQ[d.o.get[0]])) : ''}.</small></div><button class="go" id="swY">Deal</button><button class="alt" id="swN" aria-label="Not now">${Art.ui('close', true)}</button>`;
+  el.style.setProperty('--pc', to.color); el.className = 'on'; insets3();
+  $('#swY').onclick = () => { Snd.stamp(); el.className = ''; act(H.applyTrade, d.o); }; $('#swN').onclick = () => { Snd.click(); S.swapNo = S.round * 10 + k; el.className = ''; insets3(); };
+}
 // Trade builder (current human proposes)
 function trade() {
   const k = S.turn;
@@ -1360,12 +2010,12 @@ function trade() {
   if (!others.length) return;
   const st = { to: others[0], give: [], get: [], cashGive: 0, cashGet: 0, reply: '', ask: 0, final: false };
   const tradeable = (p) => H.SQ.filter((q) => S.own[q.i] === p && (q.type !== 'prop' || H.GROUP_SQ[q.group].every((j) => S.lvl[j] === 0)));
-  const chip = (q, sel, side) => { const col = q.type === 'prop' ? H.GROUPS[q.group].color : q.type === 'mrt' ? H.MRT_COLORS[q.line] : '#999'; return `<button aria-pressed="${sel}" class="chip${sel ? ' sel' : ''}" data-s="${side}" data-i="${q.i}" style="border-left:6px solid ${col}">${esc(q.short)}${S.mort[q.i] ? ' (m)' : ''}</button>`; };
+  const chip = (q, sel, side) => { const col = q.type === 'prop' ? H.GROUPS[q.group].color : q.type === 'mrt' ? H.MRT_COLORS[q.line] : '#999'; return `<button aria-pressed="${sel}" class="chip${sel ? ' sel' : ''}" data-s="${side}" data-i="${q.i}" style="--g:${col}">${esc(SHORT(q))}${S.mort[q.i] ? ' (m)' : ''}</button>`; };
   function cashControl(side, amount) {
     const label = side === 'g' ? 'give' : 'get';
     return `<div class="cashBox">
-      <div class="step"><button data-c="${side}-" data-amount="-100" aria-label="Reduce cash you ${label} by $100k">−</button>
-        <b>${fmt(amount)}</b><button data-c="${side}+" data-amount="100" aria-label="Increase cash you ${label} by $100k">+</button></div>
+      <div class="step"><button data-c="${side}-" data-amount="-100" aria-label="Reduce cash you ${label} by $100k">${Art.ui('minus')}</button>
+        <b>${fmt(amount)}</b><button data-c="${side}+" data-amount="100" aria-label="Increase cash you ${label} by $100k">${Art.ui('plus')}</button></div>
       <div class="jumps">${[500,1000,0].map(n => `<button data-c="${side}" data-amount="${n}">${n ? '+' + fmt(n) : 'Clear'}</button>`).join('')}</div>
     </div>`;
   }
@@ -1386,20 +2036,24 @@ function trade() {
       Cash ${fmt(cash)} · Worth ${fmt(worth)}${S.steady ? ' · +' + fmt(H.income(after, k)) + '/round' : ''}
       ${sets.map(line => `<strong>${line}</strong>`).join('')}</div>`;
   }
+  const best = goodDeal(k);
   const offerNow = () => ({ from: k, to: st.to, give: st.give.slice(), get: st.get.slice(), cashGive: st.cashGive, cashGet: st.cashGet });
   const halfAsk = () => Math.max(50, Math.round(st.ask / 2 / 50) * 50);
-  const deal = (o, why) => { closeModal(); act(H.applyTrade, o); banner('Deal!', S.players[o.to].name + ': "' + why + '"', 'good'); face(o.to, '🤝'); };
+  const deal = (o, why) => { closeModal(); act(H.applyTrade, o); slip('swap', 'Deal!', S.players[o.to].name + ': "' + why + '"', 'good'); face(o.to, 'happy'); };
+  let drawn = false;
   function draw() {
     const P = S.players[st.to], me = S.players[k];
     soft(true);
-    openModal(`<div class="sheet tradeSheet"><h2>Trade</h2><div class="tabs">${others.map((j) => `<button data-t="${j}" class="${j === st.to ? 'sel' : ''}">${esc(S.players[j].name)}</button>`).join('')}</div>
-      <div class="cols" style="margin-top:10px"><div><b>You give</b><div class="chips">${tradeable(k).map((q) => chip(q, st.give.includes(q.i), 'g')).join('') || '<small>Nothing to trade</small>'}</div>${cashControl('g', st.cashGive)}</div>
-      <div><b>You get</b><div class="chips">${tradeable(st.to).map((q) => chip(q, st.get.includes(q.i), 'r')).join('') || '<small>Nothing to trade</small>'}</div>${cashControl('r', st.cashGet)}</div></div>
+    openModal(`<div class="sheet tradeSheet"><h2>Trade</h2><div class="tabs">${others.map((j) => `<button data-t="${j}" class="${j === st.to ? 'sel' : ''}" style="--pc:${S.players[j].color};--pi:${inkOn(S.players[j].color)}"><span class="tk">${Art.token(S.players[j].token)}</span>${esc(nick(S.players[j].name))}</button>`).join('')}</div>
+      <div class="cols"><div style="--pc:${me.color};--pi:${inkOn(me.color)}"><b>You give</b><div class="chips">${tradeable(k).map((q) => chip(q, st.give.includes(q.i), 'g')).join('') || '<small>Nothing to trade</small>'}</div>${cashControl('g', st.cashGive)}</div>
+      <div style="--pc:${P.color};--pi:${inkOn(P.color)}"><b>You get</b><div class="chips">${tradeable(st.to).map((q) => chip(q, st.get.includes(q.i), 'r')).join('') || '<small>Nothing to trade</small>'}</div>${cashControl('r', st.cashGet)}</div></div>
+      ${best && !(st.get.length === 1 && st.get[0] === best.o.get[0] && st.to === best.o.to) ? `<button class="goodD" id="gd">${Art.ui('star')}<span><b>Good deal</b> ${esc(dealSay(best.o))} for ${esc(SHORT(H.SQ[best.o.get[0]]))} finishes ${esc(H.GROUPS[best.g].name)}</span></button>` : ''}
       ${preview()}
       ${st.reply ? `<div class="reply">${esc(P.name)}: "${esc(st.reply)}"</div>` : ''}
       ${st.ask > 0 ? `<div class="haggle"><button class="go" id="payAsk"${H.tradeValid(S, H.withExtra(offerNow(), st.ask)) ? '' : ' disabled'}>Pay ${fmt(st.ask)} more</button>${st.final ? '' : `<button id="half">Offer ${fmt(halfAsk())} more</button>`}<button class="alt" id="walk">Walk away</button></div>` : ''}
       <p><small>Property with storeys in its set can't be traded. You have ${fmt(me.cash)}, ${esc(P.name)} has ${fmt(P.cash)}.</small></p>
-      <div class="row"><button class="big" id="go">Propose</button><button class="alt" id="x">Close</button></div></div>`, (m) => {
+      <div class="row foot"><button class="alt" id="x">Close</button><button class="big" id="go" style="flex-grow:2">Propose</button></div></div>`, (m) => {
+      if (drawn) $('.sheet', m).style.animation = 'none'; drawn = true;
       $('#x', m).onclick = closeModal;
       m.querySelectorAll('[data-t]').forEach((b) => b.onclick = () => { st.to = +b.dataset.t; st.get = []; st.cashGet = 0; st.reply = ''; st.ask = 0; st.ask = 0; draw(); });
       m.querySelectorAll('[data-s]').forEach((b) => b.onclick = () => { const arr = b.dataset.s === 'g' ? st.give : st.get, i = +b.dataset.i; const x = arr.indexOf(i); x >= 0 ? arr.splice(x, 1) : arr.push(i); st.reply = ''; st.ask = 0; draw(); });
@@ -1414,6 +2068,7 @@ function trade() {
         nextSheet.scrollTop = scroll;
         nextSheet.querySelector(`[data-c="${c}"][data-amount="${amount}"]`).focus({preventScroll:true});
       });
+      if ($('#gd', m)) $('#gd', m).onclick = () => { Snd.good(); Object.assign(st, { to: best.o.to, give: best.o.give.slice(), get: best.o.get.slice(), cashGive: best.o.cashGive, cashGet: 0, reply: '', ask: 0 }); draw(); };
       if ($('#walk', m)) {
         $('#walk', m).onclick = () => { st.ask = 0; st.reply = 'Ok lah, next time.'; draw(); };
         $('#payAsk', m).onclick = () => { const o = H.withExtra(offerNow(), st.ask); if (H.tradeValid(S, o)) deal(o, 'Shiok, deal!'); };
@@ -1430,12 +2085,12 @@ function trade() {
         if (!H.tradeValid(S, o)) { st.reply = 'Huh? Put something in the deal first.'; draw(); return; }
         if (P.kind === 'bot') {
           const r = H.botJudge(S, o);
-          if (r.ok) { closeModal(); act(H.applyTrade, o); banner('Deal!', P.name + ': "' + r.why + '"', 'good'); }
+          if (r.ok) { closeModal(); act(H.applyTrade, o); slip('swap', 'Deal!', P.name + ': "' + r.why + '"', 'good'); }
           else { st.reply = r.why; st.ask = r.ask > 0 ? r.ask : 0; st.final = false; Snd.bad(); draw(); }
         } else if (NET) {
-          closeModal(); act(H.propose, o); banner('Offer sent', 'Waiting for ' + P.name + ' to answer.', 'good');
+          closeModal(); act(H.propose, o); slip('swap', 'Offer sent.', 'Waiting for ' + P.name + ' to answer.', 'good');
         } else {
-          openModal(`<div class="sheet" style="max-width:420px"><h2>Pass the phone to ${esc(P.name)}</h2><p>${esc(me.name)} offers ${o.give.map((i) => esc(H.SQ[i].name)).concat(o.cashGive ? [fmt(o.cashGive)] : []).join(', ') || 'nothing'} for ${o.get.map((i) => esc(H.SQ[i].name)).concat(o.cashGet ? [fmt(o.cashGet)] : []).join(', ') || 'nothing'}.</p>${dealNotes(o, o.to)}<div class="row"><button class="big" id="y">Accept</button><button class="alt" id="n">Reject</button></div></div>`, (m2) => {
+          openModal(`<div class="sheet"><h2>Pass the phone to ${esc(P.name)}</h2><p>${esc(me.name)} offers ${o.give.map((i) => esc(H.SQ[i].name)).concat(o.cashGive ? [fmt(o.cashGive)] : []).join(', ') || 'nothing'} for ${o.get.map((i) => esc(H.SQ[i].name)).concat(o.cashGet ? [fmt(o.cashGet)] : []).join(', ') || 'nothing'}.</p>${dealNotes(o, o.to)}<div class="row"><button class="big" id="y">Accept</button><button class="alt" id="n">Reject</button></div></div>`, (m2) => {
             $('#y', m2).onclick = () => { closeModal(); act(H.applyTrade, o); };
             $('#n', m2).onclick = () => { st.reply = 'No deal.'; draw(); };
           });
@@ -1447,7 +2102,7 @@ function trade() {
 }
 
 function fullRulesHTML() {
-  return `<ul class="rules"><li>Everyone starts with ${fmt(H.START_CASH)}, plus ${fmt(H.SEAT_BONUS)} more for each seat after the first, since going first is an edge. With the BTO Ballot on, everyone also gets 2 HDB homes in different estates, paid from that money. Roll two dice and move around the island.</li><li>Land on unowned property to buy it. Others pay you rent when they land on yours. If you pass, it goes to auction: everyone takes turns to raise the bid or drop out, and the top bid wins.</li><li>Every character has a small power, like collecting 10% more rent or buying 5% cheaper. You see it when you pick a character.</li><li>Chaos Mode: news every 2 rounds, wild events three times as often, and everyone starts with a sabotage card and gets one at every Payday.</li><li>Daily challenge: the same starting board for everyone today. Beat your best score.</li><li>Unowned squares show their price. Owned ones show a tag in the owner's colour with the rent you pay there.</li><li>Every 3 rounds a breaking news headline hits, with a kopitiam rumour one round before. It can pay or charge everyone, or double or halve rents for some areas for 3 rounds.</li><li>Kopi Talk sometimes brings a lobang: put money in for a chance at a big payout, or play safe. Your choice.</li><li>Once in a blue moon, something wild happens: an en bloc jackpot, Ah Gong's inheritance, a circuit breaker or a property bubble.</li><li>Jackpot machine: you start with one spin and get another at every Payday. Bet ${H.SPIN_BETS.map(fmt).join(', ')}. Three durians pay ${H.SPIN_PAYS[0].x}x, three ang baos ${H.SPIN_PAYS[1].x}x, three oranges ${H.SPIN_PAYS[2].x}x, and three kopi give your bet back. The sheet shows your chance of a cash win before you spin. The machine is kinder to whoever is last and stingier to whoever leads.</li><li>The jackpot pot starts at ${fmt(H.POT_START)} and must drop before ${fmt(H.POT_CAP)}. Part of every losing bet, plus some GST and ERP, grows it. When it drops, a ${fmt(H.SPIN_BETS[2])} bet takes all of it, ${fmt(H.SPIN_BETS[1])} takes half and ${fmt(H.SPIN_BETS[0])} a quarter. After a win of up to ${fmt(H.BIG_LIMIT)}, go home with it or go big once: an even chance to double it. Huat Hour gives everyone a free spin, and 2 to whoever is last.</li><li>4D pool: buy one ${fmt(H.FOUR_PRICE)} number per draw. One number comes out every ${H.FOUR_EVERY} rounds and once more when the game ends. The closest ticket takes the whole pool. If the bank's own number is closer than everyone's, the pool rolls over to the next draw.</li><li>Danger rolls: when a big rent is within reach of your next roll, the board dims and the deadly squares turn red, with the odds of landing on one.</li><li>Own a whole colour set to double the rent and build storeys (up to 4, then a Tower). Build evenly.</li><li>Pass Payday to collect ${fmt(H.PAYDAY)} and a power-up, if you're not holding one: Grab Shortcut (+3 steps), Rent Shield (skip your next rent) or Taxman Visit (the richest other player pays you up to $1M). The further behind you are, the better your odds of the Taxman.</li><li>Hawker Centre: pick 1 of 3 ang baos.</li><li>Sabotage cards come from Payday, Kopi Talk and Ang Bao. Hold up to 2. Complain to MP stops a player's rent for a round, MRT Breakdown cancels their next roll, Report to IRAS taxes the richest player, Call Your Father pays you $1M, and Mother's Slipper blocks the next sabotage played on you.</li><li>MRT lines pay more the more lines you own. Senoko and Marina Barrage charge by the dice roll.</li><li>Kena ICT sends you to Tekong. Roll doubles, pay ${fmt(H.BAIL)} or use an exemption letter to book out. Three doubles in a row also sends you there.</li><li>Short of cash? Sell storeys or mortgage property. Can't pay at all? Bankrupt, GG.</li><li>Trade anytime on your turn. If a bot names a price, you can pay it, offer less, or walk away. Bots may offer you deals too.</li><li>With a round limit, the last 3 rounds are Huat Hour: night falls and landing rent is 1.5x. The richest player (cash plus property) wins when time is up.</li><li>The GitHub version counts how many games are played, with no names and no cookies.</li></ul>`;
+  return `<ul class="rules"><li>Everyone starts with ${fmt(H.START_CASH)}, plus ${fmt(H.SEAT_BONUS)} more for each seat after the first, since going first is an edge. With the BTO Ballot on, everyone also gets 2 HDB homes in different estates, paid from that money. Roll two dice and move around the island.</li><li>Land on unowned property to buy it. Others pay you rent when they land on yours. If you pass, it goes to auction: everyone takes turns to raise the bid or drop out, and the top bid wins.</li><li>Every character has a small power, like collecting 10% more rent or buying 5% cheaper. You see it when you pick a character.</li><li>Chaos Mode: news every 2 rounds, wild events three times as often, and everyone starts with a sabotage card and gets one at every Payday.</li><li>Mini games: three times in a 15-round game, everybody plays a quick game at once. First place gets ${fmt(MG_PRIZE[0])}, last place ${fmt(MG_LAST)}. You can skip one, or switch them off before you start.</li><li>Daily challenge: the same starting board for everyone today. Beat your best score.</li><li>Unowned squares show their price. Owned ones show a tag in the owner's colour with the rent you pay there.</li><li>Every 3 rounds a breaking news headline hits, with a kopitiam rumour one round before. It can pay or charge everyone, or double or halve rents for some areas for 3 rounds.</li><li>Kopi Talk sometimes brings a lobang: put money in for a chance at a big payout, or play safe. Your choice.</li><li>Once in a blue moon, something wild happens: an en bloc jackpot, Ah Gong's inheritance, a circuit breaker or a property bubble.</li><li>Jackpot machine: you start with one spin and get another at every Payday. Bet ${H.SPIN_BETS.map(fmt).join(', ')}. Three durians pay ${H.SPIN_PAYS[0].x}x, three ang baos ${H.SPIN_PAYS[1].x}x, three oranges ${H.SPIN_PAYS[2].x}x, and three kopi give your bet back. The sheet shows your chance of a cash win before you spin. The machine is kinder to whoever is last and stingier to whoever leads.</li><li>The jackpot pot starts at ${fmt(H.POT_START)} and must drop before ${fmt(H.POT_CAP)}. Part of every losing bet, plus some GST and ERP, grows it. When it drops, a ${fmt(H.SPIN_BETS[2])} bet takes all of it, ${fmt(H.SPIN_BETS[1])} takes half and ${fmt(H.SPIN_BETS[0])} a quarter. After a win of up to ${fmt(H.BIG_LIMIT)}, go home with it or go big once: an even chance to double it. Huat Hour gives everyone a free spin, and 2 to whoever is last.</li><li>4D pool: buy one ${fmt(H.FOUR_PRICE)} number per draw. One number comes out every ${H.FOUR_EVERY} rounds and once more when the game ends. The closest ticket takes the whole pool. If the bank's own number is closer than everyone's, the pool rolls over to the next draw.</li><li>Danger rolls: when a big rent is within reach of your next roll, the deadly squares light up red, with the odds of landing on one.</li><li>Own a whole colour set to double the rent and build storeys (up to 4, then a Tower). Build evenly.</li><li>Pass Payday to collect ${fmt(H.PAYDAY)} and a power-up, if you're not holding one: Grab Shortcut (+3 steps), Rent Shield (skip your next rent) or Taxman Visit (the richest other player pays you up to $1M). The further behind you are, the better your odds of the Taxman.</li><li>Hawker Centre: pick 1 of 3 ang baos.</li><li>Sabotage cards come from Payday, Kopi Talk and Ang Bao. Hold up to 2. Complain to MP stops a player's rent for a round, MRT Breakdown cancels their next roll, Report to IRAS taxes the richest player, Call Your Father pays you $1M, and Mother's Slipper blocks the next sabotage played on you.</li><li>MRT lines pay more the more lines you own. Senoko and Marina Barrage charge by the dice roll.</li><li>Kena ICT sends you to Tekong. Roll doubles, pay ${fmt(H.BAIL)} or use an exemption letter to book out. Three doubles in a row also sends you there.</li><li>Short of cash? Sell storeys or mortgage property. Can't pay at all? Bankrupt, GG.</li><li>Trade anytime on your turn. If a bot names a price, you can pay it, offer less, or walk away. Bots may offer you deals too.</li><li>With a round limit, the last 3 rounds are Huat Hour: night falls and landing rent is 1.5x. The richest player (cash plus property) wins when time is up.</li><li>The GitHub version counts how many games are played, with no names and no cookies.</li></ul>`;
 }
 const HOWTO = [
   { ic: 'die', h: 'Roll and move', t: 'Tap Roll. Your piece walks around Singapore.' },
@@ -1455,14 +2110,8 @@ const HOWTO = [
   { ic: 'coin', h: 'Collect rent', t: 'When others land on your place, they pay you. When you land on theirs, you pay.' },
   { ic: 'crown', h: 'Richest wins', t: 'Your score is cash plus property and buildings. Highest net worth wins.' },
 ];
-const HOWTO_IC = {
-  die: IC_DIE,
-  house: IC_HOUSE,
-  coin: '<circle cx="12" cy="12" r="9" fill="#f6c343" stroke="#a86a00" stroke-width="1.8"/><text x="12" y="16.5" font-size="11" font-weight="800" text-anchor="middle" fill="#7a4a00">$</text>',
-  crown: '<path d="M3 18l2-10 5 5 2-8 2 8 5-5 2 10z" fill="#f6c343" stroke="#a86a00" stroke-width="1.6" stroke-linejoin="round"/>',
-};
 function howToHTML() {
-  return `<div class="howto">${HOWTO.map((x, n) => `<div class="hstep"><div class="hn">${n + 1}</div><div class="hic">${Art.svg(HOWTO_IC[x.ic], '0 0 24 24')}</div><div><b>${x.h}</b><p>${x.t}</p></div></div>`).join('')}</div>`;
+  return `<div class="howto">${HOWTO.map((x, n) => `<div class="hstep"><div class="hn">${n + 1}</div><div class="hic">${Art.ui(x.ic)}</div><div><b>${x.h}</b><p>${x.t}</p></div></div>`).join('')}</div>`;
 }
 function rulesHTML() {
   const steady = S ? S.steady : prefs.steady && prefs.len;
@@ -1470,30 +2119,47 @@ function rulesHTML() {
 }
 function showHowTo(after) {
   soft(true);
-  openModal(`<div class="sheet" style="max-width:440px"><h2>How to play</h2>${rulesHTML()}<div class="row"><button class="big" id="x">Let's go!</button></div></div>`, (m) => { const go = () => { prefs.tut = 1; store.set(PREFS, prefs); if (after) after(); }; modalCancel = go; $('#x', m).onclick = () => { closeModal(); go(); }; });
+  openModal(`<div class="sheet"><h2>How to play</h2>${rulesHTML()}<div class="row foot"><button class="big" id="x">Let's go!</button></div></div>`, (m) => { const go = () => { prefs.tut = 1; store.set(PREFS, prefs); if (after) after(); }; modalCancel = go; $('#x', m).onclick = () => { closeModal(); go(); }; });
 }
 // one-line tips the first time something happens in a game
 let TIPS_SEEN = new Set();
+let tipQ = null, tipTimer = 0;
 function tip(key, text) {
   if (!prefs.tips || TIPS_SEEN.has(key) || !S || humans() === 0) return;
-  TIPS_SEEN.add(key);
-  const el = $('#tip'); if (!el) return;
-  el.querySelector('span').textContent = text;
-  el.onclick = () => el.classList.remove('show');
+  TIPS_SEEN.add(key); tipQ = { text, turn: S.turns, at: Date.now() }; tipShow();
+}
+// A tip waits until nothing else is talking, and leaves when the turn does.
+function tipShow() {
+  clearTimeout(tipTimer); if (!tipQ) return; const el = $('#tip'); if (!el || !S) { tipQ = null; return; }
+  if (Date.now() - tipQ.at > 14000) { tipQ = null; return; }
+  if (G3 && (TALKING || talkBusy() || $('#slip').classList.contains('on') || $('#toast').classList.contains('on') || overlay3())) { tipTimer = setTimeout(tipShow, 450); return; }
+  const text = tipQ.text; tipQ = null;
+  el.querySelector('span').textContent = text; el.querySelector('i').innerHTML = Art.ui('bulb');
+  el.onclick = tipOff; tip.turn = S.turns;
   el.classList.remove('show'); void el.offsetWidth; el.classList.add('show');
-  clearTimeout(tip.t); tip.t = setTimeout(() => el.classList.remove('show'), 6500 / Math.min(prefs.speed, 2));
+  clearTimeout(tip.t); tip.t = setTimeout(tipOff, 6500 / Math.min(prefs.speed, 2));
+}
+function tipOff() { clearTimeout(tip.t); clearTimeout(tipTimer); tipQ = null; $('#tip').classList.remove('show'); }
+// One small line about speed, so a player can tell us how their phone copes.
+function perf3() {
+  const s = G3 && c3('stats'); if (!s || !(s.fps > 0)) return '';
+  const q = typeof s.quality === 'number' ? (s.quality >= 0.85 ? 'high' : s.quality >= 0.5 ? 'medium' : 'low') : s.quality;
+  return Math.round(s.fps) + ' fps' + (q ? ', ' + esc(String(q)) + ' quality' : '');
 }
 function menu() {
   soft(true);
-  openModal(`<div class="sheet" style="max-width:420px"><h2>Menu</h2><div class="row"><button class="alt" id="snd">Sound: ${prefs.sound ? 'on' : 'off'}</button><button class="alt" id="spd">Speed: ${prefs.speed}x</button><button class="alt" id="tips">Tips: ${prefs.tips ? 'on' : 'off'}</button></div><div class="row"><button class="alt" id="watch" style="flex:1">Watch opponents' moves: ${prefs.watch === false ? 'off' : 'on'}</button><button class="alt" id="aend" style="flex:1">Auto end turn: ${prefs.autoEnd === false ? 'off' : 'on'}</button></div><p class="hintc" style="margin:2px 0 0">${prefs.watch === false ? "Off: bots' pieces jump straight to where they land." : "On: you see every step a bot's piece takes."}</p><details style="margin-top:10px"><summary><b>How to play</b></summary>${rulesHTML()}</details><div class="row"><button class="alt" id="quit">Main menu</button><button class="big" id="x">Back to game</button></div></div>`, (m) => {
-    $('#x', m).onclick = closeModal;
+  const tg = (id, icon, label, val, on = true, cls = '') => `<button id="${id}" class="${cls}">${Art.ui(icon)}<span>${label}</span><em class="${on ? '' : 'off'}">${val}</em></button>`, yn = (v) => (v ? 'On' : 'Off'), cam = G3 || state3 === 'loading' || prefs.flat;
+  openModal(`<div class="sheet"><h2>Menu</h2><div class="togs">${tg('snd', prefs.sound ? 'sound' : 'mute', 'Sound', yn(prefs.sound), prefs.sound)}${tg('spd', 'speed', 'Speed', prefs.speed + 'x')}${tg('tips', 'bulb', 'Tips', yn(prefs.tips), prefs.tips)}${tg('aend', 'timer', 'Auto end turn', yn(prefs.autoEnd !== false), prefs.autoEnd !== false)}${tg('watch', 'eye', "Watch opponents' moves", prefs.watch === false ? 'Off: pieces jump to where they land' : 'On: you see every step', prefs.watch !== false, 'w2')}${G3 ? tg('photo', 'camera', 'Photo mode', 'Hide the controls') : ''}${cam ? tg('flat', 'tower', '3D city', G3 || state3 === 'loading' ? 'On' : 'Off: flat board', !prefs.flat) : ''}</div>${perf3() ? `<p class="perf">${perf3()}</p>` : ''}<details class="more"><summary>How to play</summary>${rulesHTML()}</details><div class="row foot"><button class="alt" id="quit">Main menu</button><button class="big" id="x" style="flex-grow:2">Back to game</button></div></div>`, (m) => {
+    $('#x', m).onclick = closeModal; const pf = $('.perf', m); if (pf) { const t = setInterval(() => { if (!pf.isConnected) { clearInterval(t); return; } const x = perf3(); if (x) pf.textContent = x; }, 1000); }
+    if ($('#photo', m)) $('#photo', m).onclick = () => { closeModal(); photoOn(); };
+    if ($('#flat', m)) $('#flat', m).onclick = () => { prefs.flat = !!(G3 || state3 === 'loading'); store.set(PREFS, prefs); closeModal(); if (prefs.flat) flat3(); else { load3P = null; load3().then((ok) => { if (!ok) toast('This phone can\'t show the 3D city right now.'); }); } };
     $('#snd', m).onclick = () => { prefs.sound = !prefs.sound; store.set(PREFS, prefs); menu(); };
     $('#tips', m).onclick = () => { prefs.tips = !prefs.tips; store.set(PREFS, prefs); menu(); };
     $('#watch', m).onclick = () => { prefs.watch = prefs.watch === false; store.set(PREFS, prefs); menu(); };
     $('#aend', m).onclick = () => { prefs.autoEnd = prefs.autoEnd === false; store.set(PREFS, prefs); menu(); };
-    $('#spd', m).onclick = () => { prefs.speed = prefs.speed === 1 ? 2 : prefs.speed === 2 ? 4 : 1; store.set(PREFS, prefs); const b = $('#bSpeed'); if (b) b.textContent = prefs.speed + 'x'; menu(); };
+    $('#spd', m).onclick = () => { prefs.speed = prefs.speed === 1 ? 2 : prefs.speed === 2 ? 4 : 1; store.set(PREFS, prefs); const b = $('#bSpeed'); if (b) b.textContent = prefs.speed + 'x'; pace3(); menu(); };
     $('#quit', m).onclick = () => {
-      openModal(`<div class="sheet" style="max-width:360px"><h2>Leave this game?</h2><p>${NET ? "You will leave the room. A bot takes your seat." : "This game will end and go back to the main menu."}</p><div class="row"><button class="big" id="y">Main menu</button><button class="alt" id="n">Keep playing</button></div></div>`, (m2) => {
+      openModal(`<div class="sheet"><h2>Leave this game?</h2><p>${NET ? "You will leave the room. A bot takes your seat." : "This game will end and go back to the main menu."}</p><div class="row"><button class="alt" id="y">Main menu</button><button class="big" id="n">Keep playing</button></div></div>`, (m2) => {
         $('#y', m2).onclick = () => { closeModal(); clearTimeout(botTimer); if (NET) netLeave(); else store.del(SAVE); S = null; busy = false; setup(); };
         $('#n', m2).onclick = closeModal;
       });
@@ -1536,6 +2202,7 @@ function roastAll(rank) {
   ];
   let bi = 0;
   rank.slice().reverse().forEach((r) => { if (r.p.out && bi < broke.length) { const [t, f] = broke[bi++]; give(r.k, t, f(g(r.k, 'bought'))); } });
+  const lh = S.moments && S.moments.hit; if (lh && S.maxRounds && lh.round >= S.maxRounds && lh.amt >= 3000 && lh.p !== rank[0].k && !S.players[lh.p].out) give(lh.p, 'Heroic Last-Round Sponsor', 'Paid ' + fmt(lh.amt) + ' in the final round. The whole kopitiam stood up for you.');
   const w = rank[0].k, owns = S.own.filter((o) => o === w).length;
   if (owns >= N * 0.35) give(w, 'Property Tycoon', 'Owns ' + owns + ' places. Still complains about GST.');
   else give(w, 'Quiet Millionaire', 'Never showed off. Just counted the money.');
@@ -1564,6 +2231,158 @@ function countUp(el, v, delay, dur) {
     requestAnimationFrame(f);
   }, delay);
 }
+// ---------------- Looks and records ----------------
+// Everything here is earned by playing. Kept on this phone, with a version number.
+const LOOKS = 'huat.looks.v1', RUN = 'huat.run.v1';
+const SHELF = {
+  theme: [
+    { id: 'classic', name: 'Classic', line: 'The Singapore you know.' },
+    { id: 'garden', name: 'Glasshouse', line: 'Orchids, lily ponds and one big waterfall.', need: ['games', 8] },
+    { id: 'cny', name: 'Reunion Night', line: 'Lanterns, lion dance, kumquats everywhere.', pack: 'cny' },
+    { id: 'neon', name: 'Neon Night', line: 'Rain, neon and supper at 2am.', pack: 'neon' },
+  ],
+  dice: [
+    { id: 'classic', name: 'Classic', line: 'Honest dice. Mostly.' },
+    { id: 'kopi', name: 'Kopi', line: 'Kopi O, siu dai, double six.', need: ['games', 3] },
+    { id: 'jade', name: 'Jade', line: 'Ah Ma says jade brings luck.', need: ['sets', 5] },
+    { id: 'gold', name: 'Gold', line: 'Very subtle. Very humble.', need: ['cards', 1] },
+  ],
+  outfit: [
+    { id: 'none', name: 'No outfit', line: 'Simple. Classic. You.' },
+    { id: 'party', name: 'Party hat', line: 'You finished a game. Party!', need: ['games', 1] },
+    { id: 'helmet', name: 'Site helmet', line: 'For people who build tall tall.', need: ['towers', 5] },
+    { id: 'crown', name: 'Crown', line: 'Landlord of landlords.', need: ['wins', 3] },
+    { id: 'orange', name: 'Mandarin', line: 'Carry two. Wear one.', pack: 'cny' },
+    { id: 'shades', name: 'Shades', line: 'Too cool to pay rent.', pack: 'neon' },
+  ],
+};
+const PACKS = { cny: { theme: 'cny', outfit: 'orange', dice: 'gold' }, neon: { theme: 'neon', outfit: 'shades' } };
+const KIND = { theme: ['Cities', 'city'], dice: ['Dice', 'dice'], outfit: ['Outfits', 'outfit'] };
+const NEED = {
+  games: (n) => (n === 1 ? 'Finish a game' : 'Finish ' + n + ' games'), wins: (n) => 'Win ' + n + ' games', towers: (n) => 'Build ' + n + ' towers',
+  sets: (n) => 'Complete ' + n + ' full sets', cards: () => 'Fill a stamp card: 7 daily challenges',
+};
+let LK = null;
+function looks() {
+  if (LK) return LK;
+  const x = store.get(LOOKS), ok = x && x.v === 1 && x.stats && x.eq;
+  LK = { v: 1, eq: Object.assign({ theme: 'classic', dice: 'classic', outfit: 'none' }, ok ? x.eq : {}), stats: Object.assign({ games: 0, wins: 0, towers: 0, sets: 0, cards: 0, rent: 0, tower: 0, best: 0, streak: 0 }, ok ? x.stats : {}), got: ok && Array.isArray(x.got) ? x.got : [], fresh: ok && Array.isArray(x.fresh) ? x.fresh : [], tried: ok && Array.isArray(x.tried) ? x.tried : [] };
+  if (!ok) { // someone who played before 3.0 keeps the credit for it
+    const w = store.get(WINS) || {}, d = store.get('huat.daily.v1') || {};
+    LK.stats.games = Object.values(w).reduce((a, b) => a + (+b || 0), 0); LK.stats.wins = +w.You || 0; LK.stats.best = Math.max(0, ...Object.values(d).map((v) => +v || 0));
+    if (LK.stats.games) earn();
+  }
+  for (const k in SHELF) if (!SHELF[k].some((it) => it.id === LK.eq[k] && have(k, it))) LK.eq[k] = SHELF[k][0].id;
+  return LK;
+}
+const saveLooks = () => store.set(LOOKS, LK);
+const have = (kind, it) => !it.need && !it.pack ? true : LK.got.includes(kind + ':' + it.id);
+const pay4 = (it) => Math.min(it.need[1], LK.stats[it.need[0]] || 0); // progress so far
+// Hands out whatever has just been reached. Returns the new ones.
+function earn() {
+  const L = LK || looks(), out = [];
+  for (const kind in SHELF) for (const it of SHELF[kind]) if (it.need && !have(kind, it) && pay4(it) >= it.need[1]) { L.got.push(kind + ':' + it.id); L.fresh.push(kind + ':' + it.id); out.push({ kind, it }); }
+  saveLooks(); return out;
+}
+const findLook = (key) => { const [kind, id] = key.split(':'), it = (SHELF[kind] || []).find((x) => x.id === id); return it ? { kind, it } : null; };
+// What this phone's player is wearing now. A pack on trial counts for that one game.
+function worn() { const e = looks().eq, t = S && S.trial && PACKS[S.trial]; return t ? Object.assign({}, e, t) : e; }
+const myToken = () => { const q = prefs.seats || DEF; return (q.find((x) => x.kind === 'human') || q[0]).token; };
+// What happened in the game being played, for records and unlocks. Survives closing the app.
+let RUNX = null;
+function runOf() {
+  const id = S.gid || (S.gid = Date.now() + '-' + Math.floor(Math.random() * 1e6));
+  if (RUNX && RUNX.id === id) return RUNX;
+  const x = store.get(RUN); RUNX = x && x.v === 1 && x.id === id ? x : { v: 1, id, towers: 0, sets: 0, rent: 0, tower: 0 }; return RUNX;
+}
+function note3(kind, v) {
+  if (!S) return; const r = runOf();
+  if (kind === 'tower') { r.towers++; if (!r.tower) r.tower = S.round; } else if (kind === 'set') r.sets++; else if (kind === 'rent') r.rent = Math.max(r.rent, v);
+  store.set(RUN, r);
+}
+// Called once when a game ends on this phone.
+function tallyGame() {
+  if (!S || S.tallied || !S.players.some((p, k) => isHuman(k))) return []; S.tallied = true;
+  const L = looks(), r = runOf(), st = L.stats;
+  st.games++; if (isHuman(S.winner)) st.wins++; st.towers += r.towers; st.sets += r.sets; st.rent = Math.max(st.rent, r.rent); if (r.tower && (!st.tower || r.tower < st.tower)) st.tower = r.tower;
+  if (S.trial && !L.tried.includes(S.trial)) L.tried.push(S.trial);
+  store.del(RUN); RUNX = null; return earn();
+}
+// The home screen shows your own city, with your own piece walking about in it.
+function home3() {
+  if (!G3) return; const e = looks().eq; insWas = null;
+  c3('showcase', null); c3('setTheme', e.theme); c3('setDice', e.dice); c3('setSky', 'day', true); skyWas = ''; c3('attract');
+  try { const p = window.City.pieces[0]; if (p) { p.token = myToken(); p.color = COLORS[0]; p.outfit = ''; c3('setOutfit', 0, e.outfit); } } catch (x) { /* the borrowed piece will do */ }
+  view3 = 'attract'; insets3();
+}
+// ---------------- Collection ----------------
+function showLook(o) { if (!G3) return; const e = looks().eq; c3('showcase', Object.assign({ theme: e.theme, dice: e.dice, outfit: e.outfit, token: myToken(), color: COLORS[0] }, o)); view3 = 'shop'; insets3(); }
+function showCity(id) { if (!G3) return; c3('showcase', null); c3('setTheme', id); if (view3 !== 'attract') { c3('setSky', 'day', true); c3('attract'); view3 = 'attract'; } insets3(); }
+function collection(tab = 'theme', pickId) {
+  const L = looks(); let sel = pickId || L.eq[tab] || 'classic';
+  bodyC.add('shelf');
+  const close = () => { bodyC.remove('shelf'); L.fresh = []; saveLooks(); home3(); if (redrawHome) redrawHome(); };
+  const show = () => { if (tab === 'theme') showCity(sel); else if (tab === 'dice') showLook({ dice: sel }); else if (tab === 'outfit') showLook({ outfit: sel, hideDice: true }); else showLook({}); };
+  function detail(kind, it) {
+    const on = L.eq[kind] === it.id, got = have(kind, it);
+    if (got) return `<div class="lkD"><div><b>${esc(it.name)}</b><p>${esc(it.line)}</p></div>${on ? `<span class="ok1">${Art.ui('check')}In use</span>` : `<button class="big" id="lkUse">Use it</button>`}</div>`;
+    if (it.pack) { const t = L.tried.includes(it.pack); return `<div class="lkD"><div><b>${esc(it.name)}</b><p>${esc(it.line)}</p><p class="soon">Festive pack, coming soon.${t ? ' Hope you liked your try.' : ''}</p></div>${t ? '' : '<button class="big" id="lkTry">Try it for one game</button>'}</div>`; }
+    const n = pay4(it), of = it.need[1];
+    return `<div class="lkD"><div><b>${esc(it.name)}</b><p>${esc(it.line)}</p><div class="prog"><i style="width:${Math.round(100 * n / of)}%"></i><span>${NEED[it.need[0]](of)}</span><em>${n} of ${of}</em></div></div></div>`;
+  }
+  const records = () => { const s = L.stats, row = (icon, label, v) => `<div>${Art.ui(icon)}<span>${label}</span><b>${v}</b></div>`; return `<div class="recs">${row('crown', 'Wins', s.wins)}${row('flag', 'Games finished', s.games)}${row('coin', 'Biggest rent collected', s.rent ? fmt(s.rent) : 'None yet')}${row('tower', 'Fastest tower', s.tower ? 'Round ' + s.tower : 'None yet')}${row('daily', 'Best daily score', s.best ? fmt(s.best) : 'None yet')}${row('star', 'Longest daily streak', s.streak ? s.streak + (s.streak === 1 ? ' day' : ' days') : 'None yet')}</div>`; };
+  let first = true;
+  function draw() {
+    const kind = tab === 'rec' ? null : tab, it = kind && SHELF[kind].find((x) => x.id === sel);
+    soft(true);
+    openModal(`<div class="sheet shelfS"${first ? '' : ' style="animation:none"'}><h2>Collection</h2><div class="tabs lk">${Object.keys(SHELF).map((k) => `<button data-tab="${k}" class="${k === tab ? 'sel' : ''}">${KIND[k][0]}${L.fresh.some((f) => f.startsWith(k + ':')) ? '<i class="dot"></i>' : ''}</button>`).join('')}<button data-tab="rec" class="${tab === 'rec' ? 'sel' : ''}">Records</button></div>
+      ${kind ? `<div class="lkG">${SHELF[kind].map((x) => `<button data-id="${x.id}" class="${x.id === sel ? 'sel' : ''}${have(kind, x) ? '' : ' no'}">${Art.look(kind, x.id)}<span>${esc(x.name)}</span>${L.eq[kind] === x.id ? `<i class="bd in">${Art.ui('check', true)}</i>` : have(kind, x) ? '' : `<i class="bd">${Art.ui('lock')}</i>`}</button>`).join('')}</div>${detail(kind, it)}${kind === 'outfit' ? `<button class="chpc" id="lkP"><span class="tk">${Art.token(myToken())}</span><span>${esc(Art.TOKENS[myToken()].name)}</span><em>Change character</em></button>` : ''}` : records()}</div>`, (m) => {
+      modalCancel = close; first = false;
+      m.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => { Snd.click(); tab = b.dataset.tab; sel = L.eq[tab] || ''; draw(); show(); });
+      m.querySelectorAll('[data-id]').forEach((b) => b.onclick = () => { Snd.click(); sel = b.dataset.id; draw(); show(); });
+      if ($('#lkUse', m)) $('#lkUse', m).onclick = () => { Snd.stamp(); L.eq[kind] = sel; saveLooks(); draw(); };
+      if ($('#lkTry', m)) $('#lkTry', m).onclick = () => { Snd.huat(); const pack = it.pack; closeModal(); bodyC.remove('shelf'); L.fresh = []; saveLooks(); playNow(pack); };
+      if ($('#lkP', m)) $('#lkP', m).onclick = () => { Snd.click(); const q = (prefs.seats || DEF).map((x) => Object.assign({}, x)), k = Math.max(0, q.findIndex((x) => x.kind === 'human')); charSheet(q, k, () => { prefs.seats = q; store.set(PREFS, prefs); first = true; draw(); show(); }, true); };
+    });
+    insets3();
+  }
+  draw(); show();
+}
+let redrawHome = null, playNow = () => {};
+// A new look gets its own moment: the city clears, the thing itself on a stand, and one question.
+function reveal(list, done) {
+  const L = looks(), todo = list.slice(), el = $('#reveal');
+  const step = () => {
+    const x = todo.shift(); if (!x) { el.className = ''; el.innerHTML = ''; bodyC.remove('show1'); insets3(); done(); return; }
+    bodyC.add('show1'); bodyC.remove('ended', 'photo');
+    if (x.kind === 'theme') { c3('showcase', null); c3('setTheme', x.it.id); c3('setSky', 'gold', true); look3('orbit', { near: 1 }); } else showLook(x.kind === 'dice' ? { dice: x.it.id } : { outfit: x.it.id, hideDice: true });
+    el.innerHTML = `<div class="rvT"><small>New ${KIND[x.kind][1]}!</small><b>${esc(x.it.name)}</b></div><div class="rvB"><p>${esc(x.it.line)}</p><div class="row"><button class="alt" data-v="0">Later</button><button class="big" data-v="1">${x.kind === 'outfit' ? 'Wear it' : 'Use it'}</button></div></div>${G3 ? '' : `<div class="rvP">${Art.look(x.kind, x.it.id)}</div>`}`;
+    el.className = 'on'; insets3(); Snd.huat(); buzz([60, 40, 120]); FX.burst(innerWidth / 2, innerHeight * 0.3, 70, 'confetti'); setTimeout(() => c3('confetti', c3('at', 0, 3), 60, 2, 3), 300);
+    el.querySelectorAll('[data-v]').forEach((b) => b.onclick = () => { if (b.dataset.v === '1') { L.eq[x.kind] = x.it.id; Snd.stamp(); } else Snd.click(); L.fresh = L.fresh.filter((f) => f !== x.kind + ':' + x.it.id); saveLooks(); step(); });
+  };
+  step();
+}
+// ---------------- Daily streak ----------------
+// One stamp a day, seven to a card. One missed day in any week is forgiven.
+const STREAK = 'huat.streak.v1';
+const dayKey = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+function streak(days, today = new Date()) {
+  const had = new Set(days), d = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 12), back = () => d.setDate(d.getDate() - 1);
+  let n = 0, since = 99; const done = had.has(dayKey(d)); if (!done) back();
+  for (let g = 0; g < 4000; g++) {
+    if (had.has(dayKey(d))) { n++; since++; back(); continue; }
+    if (since < 7) break; // already used this week's free miss
+    back(); if (!had.has(dayKey(d))) break; since = 0;
+  }
+  return { n, done };
+}
+function dailyDays() { const x = store.get(STREAK); return x && x.v === 1 && Array.isArray(x.days) ? x.days : []; }
+function stampToday() {
+  const days = dailyDays(), k = todayKey(); if (days.includes(k)) return; days.push(k); store.set(STREAK, { v: 1, days: days.slice(-400) });
+  const n = streak(days).n, L = looks(); L.stats.streak = Math.max(L.stats.streak, n); if (n % 7 === 0) L.stats.cards++; saveLooks();
+}
+const stampsHTML = (n, done) => { const on = n ? (n - 1) % 7 + 1 : 0, next = !done && on < 7 ? on : -1; return `<span class="stamps">${Array.from({ length: 7 }, (_, i) => `<i class="${i < (done || on < 7 ? on : 0) ? 'on' : i === (on === 7 && !done ? 0 : next) ? 'nx' : ''}">${i < (done || on < 7 ? on : 0) ? Art.stamp() : i + 1}</i>`).join('')}</span>`; };
+const streakLine = ({ n, done }) => (done ? (n > 1 ? n + ' days in a row. New board tomorrow.' : 'Stamped for today. New board tomorrow.') : n ? n + (n === 1 ? ' stamp' : ' stamps') + ' so far. Today’s board is ready.' : 'Same board for everyone. One stamp a day.');
 // ---------------- Moment of the Game and the share picture ----------------
 // Turns the best story the engine remembered into words. null when nothing dramatic happened.
 function theMoment() {
@@ -1584,69 +2403,66 @@ function theMoment() {
   }[m.kind];
   if (!x) return null;
   const [tag, big, text] = x();
-  return { tag, big, text, who, round: Math.min(m.round || S.round, S.maxRounds || Infinity), kind: m.kind };
+  return { tag, big, text, who, i: m.i, lvl: m.lvl || 0, round: Math.min(m.round || S.round, S.maxRounds || Infinity), kind: m.kind };
 }
 const GAME_URL = () => (/github\.io$/.test(location.hostname) ? location.origin + location.pathname : 'https://zackontherun.github.io/HuatAh/');
 function shareText(rank, roasts, mom) {
   const lines = rank.map((r, n) => (n + 1) + '. ' + r.p.name + ' ' + (r.p.out ? 'bankrupt' : fmt(r.v)) + ' - ' + roasts[r.k][0]);
   return 'Huat Ah! results\n' + lines.join('\n') + (mom ? '\n' + mom.tag + ' ' + mom.big + ': ' + mom.text : '') + '\nPlay: ' + GAME_URL();
 }
-// Draws the result as a 1080 x 1350 picture: the winner, the moment, the ranking and the city everyone built.
+// Draws the result as a 1080 x 1350 picture made for the group chat: the city, the moment with the face
+// that went with it, one line of Singlish, and who came where.
+const SHARE_LINES = {
+  hit: ['Confirm must eat Maggi for one month.', 'Even my CPF also cry.', 'Can pay by GST voucher or not?'], dodge: ['Heng ah. Almost sleep at void deck.', 'Ah Gong bless me one.'], broke: ['Go Johor stay already, cheaper.', 'Back to the BTO queue.'],
+  deal: ['Swee deal, they said.', 'Never trade when hungry.'], comeback: ['Never say die, only say huat.', 'Last to first. You see lah.'], lobang: ['Uncle was right for once.', 'This lobang confirm plus chop.'], jackpot: ['Ong until cannot stop.', 'Today my lucky day.'],
+  gobig: ['Should have gone home.', 'Greedy, then like that lor.'], strike: ['Please touch my ticket.', 'Tua pek kong bless me.'], enbloc: ['Developer calls, I answer.', 'Tear it down. I also happy.'],
+};
+const SHARE_FACE = { hit: ['cry', 'money'], dodge: ['phew', 'angry'], broke: ['dead', 'smug'], deal: ['cry', 'money'], comeback: ['win'], lobang: ['win'], jackpot: ['win'], gobig: ['cry'], strike: ['win'], enbloc: ['money'] };
 async function sharePicture(rank, roasts, mom) {
   const PW = 1080, PH = 1350, cv = document.createElement('canvas'), c = cv.getContext && cv.getContext('2d');
   if (!c || !cv.toBlob) return null;
   cv.width = PW; cv.height = PH;
-  try { await Promise.all(['800 90px "Baloo 2"', '800 34px Nunito', '900 34px Nunito'].map((f) => document.fonts.load(f))); } catch (e) { /* system fonts will do */ }
+  try { await Promise.all(['800 90px "Baloo 2"', '800 34px Nunito'].map((f) => document.fonts.load(f))); } catch (e) { /* system fonts will do */ }
   const pic = (svg, w, h) => new Promise((ok) => {
     const im = new Image(), fix = svg.replace(/^<svg /, '<svg xmlns="http://www.w3.org/2000/svg" ' + (/ width="/.test(svg.slice(0, 160)) ? '' : `width="${w}" height="${h}" `));
     im.onload = () => ok(im); im.onerror = () => ok(null); im.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(fix);
   });
   const draw = (im, x, y, w, h) => { if (im) c.drawImage(im, x, y, w, h); };
-  const font = (px, fam = "'Baloo 2'", w = 800) => { c.font = `${w} ${px}px ${fam}, system-ui, sans-serif`; };
+  const font = (px, fam = "'Baloo 2'") => { c.font = `800 ${px}px ${fam}, system-ui, sans-serif`; };
   const text = (t, x, y, { fill = '#fff', stroke, sw = 0, align = 'left', max } = {}) => { c.textAlign = align; c.lineJoin = 'round'; if (stroke) { c.strokeStyle = stroke; c.lineWidth = sw; c.strokeText(t, x, y, max); } c.fillStyle = fill; c.fillText(t, x, y, max); };
   const box = (x, y, w, h, r) => { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
   const wrap = (t, w) => { const out = []; let line = ''; t.split(' ').forEach((x) => { const n = line ? line + ' ' + x : x; if (c.measureText(n).width > w && line) { out.push(line); line = x; } else line = n; }); out.push(line); return out; };
-  const toks = await Promise.all(S.players.map((p) => pic(Art.token(p.token), 200, 200)));
-  const cityIm = await pic(Art.city(PW, 330, cityItems(S), 'night'), PW, 330);
-  const g = c.createLinearGradient(0, 0, 0, PH);
-  g.addColorStop(0, '#171c48'); g.addColorStop(0.5, '#2c2560'); g.addColorStop(0.78, '#5a2f74'); g.addColorStop(0.97, '#e0744f');
-  c.fillStyle = g; c.fillRect(0, 0, PW, PH);
-  c.fillStyle = '#ffffff'; for (let k = 0; k < 60; k++) { c.globalAlpha = 0.15 + (k % 5) * 0.1; c.fillRect((k * 379) % PW, (k * 211) % 720, 3, 3); } c.globalAlpha = 1;
-  draw(cityIm, 0, PH - 386, PW, 330); c.fillStyle = Art.SKIES.night.water; c.fillRect(0, PH - 57, PW, 57);
-  font(118); text('Huat Ah!', PW / 2, 130, { fill: '#ffcc33', stroke: '#7a0010', sw: 16, align: 'center' });
-  const w = rank[0];
-  c.save(); c.beginPath(); c.arc(150, 250, 74, 0, 7); c.fillStyle = '#ffcc33'; c.fill(); c.restore();
-  draw(toks[w.k], 82, 182, 136, 136);
-  font(68); text(H.say(w.p.name, 'win') + '!', 250, 246, { max: 760 });
-  font(38, 'Nunito'); text('Worth ' + fmt(Math.max(0, w.v)) + ' · ' + roasts[w.k][0], 250, 300, { fill: '#ffe7a8', max: 760 });
-  let y = 350;
-  if (mom) {
-    box(54, y, PW - 108, 268, 34); c.fillStyle = '#fffaf0'; c.fill();
-    font(28, 'Nunito', 900); text('MOMENT OF THE GAME', 92, y + 48, { fill: '#9a7a45' });
-    font(28, 'Nunito', 900); text('ROUND ' + mom.round, PW - 92, y + 48, { fill: '#9a7a45', align: 'right' });
-    font(62); text(mom.tag, 92, y + 118, { fill: '#c8102e', max: 520 });
-    font(76); text(mom.big, PW - 92, y + 120, { fill: '#2a1a12', align: 'right', max: 420 });
-    font(36, 'Nunito'); wrap(mom.text, PW - 184).slice(0, 2).forEach((l, n) => text(l, 92, y + 178 + n * 46, { fill: '#5a4636' }));
-    y += 296;
-  }
-  rank.forEach((x, n) => {
-    const rh = 74;
-    box(54, y, PW - 108, rh, 22); c.fillStyle = n ? '#ffffff24' : '#ffcc33'; c.fill();
-    const ink = n ? '#ffffff' : '#4a2300';
-    font(40); text(n + 1 + '', 84, y + 51, { fill: ink }); draw(toks[x.k], 122, y + 9, 56, 56);
-    font(38); text(x.p.name, 196, y + 50, { fill: ink, max: 250 });
-    font(27, 'Nunito'); text(roasts[x.k][0], 460, y + 47, { fill: n ? '#ffe7a8' : '#7a4300', max: 330 });
-    font(40); text(x.p.out ? 'Bankrupt' : fmt(x.v), PW - 86, y + 51, { fill: ink, align: 'right' });
-    y += rh + 10;
-  });
-  font(32, 'Nunito', 900); text('Play free: ' + GAME_URL().replace(/^https?:\/\//, '').replace(/\/$/, ''), PW / 2, PH - 22, { fill: '#ffe7a8', align: 'center' });
+  const fit = (t, px, w) => { for (font(px); px > 30 && c.measureText(t).width > w; px -= 4) font(px - 4); };
+  const TOP = 640, kind = mom ? mom.kind : 'win', who = mom && mom.who.length ? mom.who : [rank[0].k], faces = SHARE_FACE[kind] || ['win'];
+  const toks = await Promise.all(S.players.map((p) => pic(Art.token(p.token), 260, 260))), moods = await Promise.all(who.map((_, n) => pic(Art.face(faces[n] || 'happy'), 200, 200)));
+  let shot = null; if (G3) { shot = c3('snapshot', PW, TOP, mom && mom.i != null ? { i: mom.i } : undefined); if (shot && shot.then) shot = await shot; }
+  const city = shot || await pic(Art.city(PW, 420, cityItems(S), 'night'), PW, 420), tower = mom && mom.i != null && mom.lvl ? await pic(Art.building(mom.lvl, S.players[who[1] != null ? who[1] : who[0]].color), 200, 200) : null;
+  const g = c.createLinearGradient(0, TOP - 200, 0, PH); g.addColorStop(0, '#a5101f'); g.addColorStop(1, '#5c0a16'); c.fillStyle = shot ? g : '#2c2560'; c.fillRect(0, 0, PW, PH);
+  if (shot) draw(shot, 0, 0, PW, TOP); else { draw(city, 0, TOP - 420, PW, 420); c.fillStyle = g; c.fillRect(0, TOP, PW, PH - TOP); }
+  const f = c.createLinearGradient(0, TOP - 190, 0, TOP + 2); f.addColorStop(0, '#a5101f00'); f.addColorStop(1, '#a5101f'); c.fillStyle = f; c.fillRect(0, TOP - 190, PW, 192);
+  c.save(); c.translate(250, 112); c.rotate(-0.05); font(104); text('Huat Ah!', 0, 0, { fill: '#ffc93c', stroke: '#8e1220', sw: 24, align: 'center' }); c.restore();
+  // the moment
+  const face = (k, im, x, y, d, tilt) => { c.save(); c.translate(x, y); c.rotate(tilt); c.beginPath(); c.arc(0, 0, d / 2 + 15, 0, 7); c.fillStyle = S.players[k].color; c.fill(); c.beginPath(); c.arc(0, 0, d / 2 + 6, 0, 7); c.fillStyle = '#fff'; c.fill(); draw(toks[k], -d / 2, -d / 2, d, d); draw(im, d * 0.1, d * 0.02, d * 0.62, d * 0.62); c.restore(); };
+  if (tower) draw(tower, 830, TOP - 268, 210, 210);
+  if (who[1] != null) face(who[1], moods[1], 372, TOP - 118, 150, 0.09);
+  face(who[0], moods[0], 188, TOP - 72, 236, -0.08);
+  let y = TOP + 150; const tag = mom ? mom.tag : 'HUAT AH!', big = mom ? mom.big : fmt(Math.max(0, rank[0].v));
+  c.save(); c.translate(64, y); c.rotate(-0.025); fit(tag, 150, 940); text(tag, 0, 0, { fill: '#fff6cf', stroke: '#3a0610', sw: 30 }); c.restore();
+  fit(big, 128, 800); const bw = c.measureText(big).width; box(60, y + 40, bw + 76, 148, 38); const gd = c.createLinearGradient(0, y + 40, 0, y + 188); gd.addColorStop(0, '#ffeb9e'); gd.addColorStop(1, '#ffab12'); c.fillStyle = gd; c.fill(); text(big, 98, y + 160, { fill: '#5a1d00' });
+  y += 246; font(42, 'Nunito'); wrap(mom ? mom.text : H.say(rank[0].p.name, 'own') + ' Singapore now.', PW - 128).slice(0, 2).forEach((l) => { text(l, 64, y, {}); y += 52; });
+  const pool = SHARE_LINES[kind] || ['Next game confirm huat.'], line = pool[(S.turns || 0) % pool.length];
+  font(46); text('“' + line + '”', 64, y + 14, { fill: '#ffdf6b', max: PW - 128 }); 
+  // who came where, each in their own colour
+  const n = rank.length, cw = (PW - 128 - (n - 1) * 16) / n, ry = PH - 214;
+  rank.forEach((r, q) => { const x = 64 + q * (cw + 16), ink = inkOn(r.p.color); box(x, ry, cw, 128, 26); c.fillStyle = r.p.color; c.fill(); if (!q) { c.lineWidth = 7; c.strokeStyle = '#ffc93c'; c.stroke(); } draw(toks[r.k], x + 12, ry + 14, 62, 62); font(32); text((q + 1) + '. ' + nick(r.p.name), x + 84, ry + 57, { fill: ink, max: cw - 94 }); font(36); text(r.p.out ? 'Bankrupt' : fmt(r.v), x + cw / 2, ry + 112, { fill: ink, align: 'center', max: cw - 20 }); });
+  font(32, 'Nunito'); text('Play free: ' + GAME_URL().replace(/^https?:\/\//, '').replace(/\/$/, ''), PW / 2, PH - 30, { fill: '#ffe7a8', align: 'center' });
   return new Promise((ok) => cv.toBlob((bl) => ok(bl), 'image/png'));
 }
 // The picture on screen, with Share where the phone can share pictures, and Save everywhere.
 async function showPicture(ready, txt, btn) {
-  const label = btn.textContent; btn.disabled = true; btn.textContent = 'Drawing...';
+  const lb = btn.querySelector('span') || btn, label = lb.textContent; btn.disabled = true; lb.textContent = 'Drawing...';
   let blob = null; try { blob = await ready(); } catch (e) { blob = null; }
-  btn.disabled = false; btn.textContent = label;
+  btn.disabled = false; lb.textContent = label;
   const copy = (b) => { const ok = () => { const t = b.textContent; b.textContent = 'Copied!'; setTimeout(() => { b.textContent = t; }, 1600); }; if (navigator.clipboard) navigator.clipboard.writeText(txt).then(ok, () => {}); else ok(); };
   track('share', 'Shared result');
   if (!blob) { if (navigator.share) navigator.share({ text: txt }).catch(() => {}); else copy(btn); return; }
@@ -1678,12 +2494,23 @@ function tallyHTML(names, hiName) {
   let rows = names ? names.map((n) => [n, w[n] || 0]) : Object.entries(w);
   rows = rows.sort((a, b) => b[1] - a[1]).slice(0, 5);
   if (!rows.some((r) => r[1] > 0)) return '';
-  return `<div class="tally"><div class="awh">Win tally</div>${rows.map(([n, c]) => `<span class="tl${n === hiName ? ' hi' : ''}">${esc(n)} <b>${c}</b></span>`).join('')}</div>`;
+  return `<div class="tally"><div class="awh">Wins</div>${rows.map(([n, c]) => `<span class="tl${n === hiName ? ' hi' : ''}">${esc(n)} <b>${c}</b></span>`).join('')}</div>`;
 }
 
+// The look you are closest to earning, and today's stamp: a reason to come back.
+function nextUp() {
+  if (!S.players.some((p, k) => isHuman(k))) return ''; const L = looks(), l = [];
+  for (const kind in SHELF) for (const it of SHELF[kind]) if (it.need && !have(kind, it)) l.push({ kind, it, r: pay4(it) / it.need[1] });
+  l.sort((a, b) => b.r - a.r || a.it.need[1] - b.it.need[1]); const x = l[0], z = streak(dailyDays()); if (!x && z.done) return '';
+  return `<div class="nextU rv" data-at="0">${x ? `<div class="nx1"><span>${Art.look(x.kind, x.it.id)}</span><div><b>Next: ${esc(x.it.name)}</b><div class="prog"><i style="width:${Math.round(100 * x.r)}%"></i><span>${NEED[x.it.need[0]](x.it.need[1])}</span><em>${pay4(x.it)} of ${x.it.need[1]}</em></div></div></div>` : ''}${z.done || S.daily ? '' : `<div class="nx2"><span>${z.n ? 'Today’s stamp is still open.' : 'Play the daily for your first stamp.'}</span>${stampsHTML(z.n, false)}</div>`}</div>`;
+}
+// The winner's moment in the city.
+function final3() { if (!G3) return; if (window.City && City.finale) c3('finale', S.winner); else look3('orbit', { near: 1 }); view3 = 'over'; }
+let owed = []; // looks earned but not yet shown properly
 function gameOver() {
   if (S && !S.tracked) { S.tracked = true; track('finish-' + (NET && !S.daily ? 'online' : gameKind(S)), 'Game finished'); }
-  recordWin();
+  recordWin(); const newLooks = tallyGame(), teased = dailyResult();
+  if (S.daily) newLooks.push(...earn());
   $('#tip').classList.remove('show');
   const rank = S.players.map((p, k) => ({ p, k, v: p.out ? -1 : H.netWorth(S, k) })).sort((a, b) => b.v - a.v);
   const w = S.players[S.winner];
@@ -1693,21 +2520,36 @@ function gameOver() {
   const revealAt = (n) => (n === 0 ? roll : lead + gap * (steps - 1 - n)).toFixed(2);
   if (!prefs.done) { prefs.done = 1; store.set(PREFS, prefs); }
   soft(false); modalOpt({ peek: true });
-  openModal(`<div class="sheet over" style="max-width:440px;text-align:center">${mom ? `<div class="mom m-${mom.kind}"><div class="momH"><span>Moment of the Game</span><span>Round ${mom.round}</span></div><div class="momB"><div class="momW">${mom.who.map((k) => `<i style="--pc:${S.players[k].color}">${Art.token(S.players[k].token)}</i>`).join('')}</div><div><b>${esc(mom.tag)}</b><strong>${esc(mom.big)}</strong></div></div><p>${esc(mom.text)}</p></div>` : ''}<div class="kingtok" style="width:70px;height:70px;margin:0 auto">${Art.token(w.token)}</div><h2 class="ovh"><span class="wait">And the richest one is...</span><span class="won">${esc(H.say(w.name, 'win'))}!</span></h2><div class="list">${rank.map((r, n) => `<div class="li rv" style="border-left-color:${r.p.color};animation-delay:${revealAt(n)}s"><div class="t" style="text-align:left"><b>${n + 1}. ${esc(r.p.name)}</b><small class="roast"><b>${esc(roasts[r.k][0])}.</b> ${esc(roasts[r.k][1])}</small><small>${r.p.out ? 'Bankrupt, GG' : 'Worth <b class="cnt" data-v="' + r.v + '" data-d="' + revealAt(n) + '">$0</b>'}</small>${r.p.out ? '' : `<small class="breakdown">${fmt(r.p.cash)} cash + ${fmt(r.v - r.p.cash)} property${S.steady ? ' · Lease earnings ' + fmt(r.p.leases || 0) : ''}</small>`}</div></div>`).join('')}</div>${dailyResult()}${unlocked ? `<div class="unlock rv" style="animation-delay:${(roll + 1.2).toFixed(2)}s"><b>Unlocked for your next game</b><small>Sabotage cards, the COE bidding war and kopitiam rumours. Now you can play dirty.</small></div>` : ''}<div class="tallywrap rv" style="animation-delay:${(roll + 1.8).toFixed(2)}s">${tallyHTML(S.players.map((p) => p.name), w.name)}</div>${NET && !NET.host ? '<p class="wait">The host can start a rematch.</p><div class="row foot"><button class="big" id="share">Share picture</button><button class="alt" id="set">Leave room</button></div>' : `<div class="row foot"><button class="big" id="again">Rematch</button><button class="alt" id="share">Share picture</button><button class="alt" id="set">${NET ? 'Close room' : 'Main menu'}</button></div>`}</div>`, (m) => {
+  bodyC.remove('photo'); photo = null; if (G3) { lightsOff(); c3('reach', null); c3('spotlight', null); c3('hideDice'); if (mom) { if (mom.i != null) look3('tile', { i: mom.i }); else look3('close', { k: mom.who[0] }); } else final3(); }
+  bodyC.add('ended');
+  const podium = [rank[1], rank[0], rank[2], rank[3]].filter(Boolean), at = (r) => rank.indexOf(r);
+  openModal(`<div class="sheet over${mom ? ' first' : ''}"><h2 class="ovh"><span class="wait">And the richest one is...</span><span class="won">${esc(H.say(w.name, 'win'))}!</span></h2>
+    ${mom ? `<div class="mom m-${mom.kind}"><div class="momH"><span>Moment of the Game</span><span>Round ${mom.round}</span></div><div class="momB"><div class="momW">${mom.who.map((k) => `<i style="--pc:${S.players[k].color}">${Art.token(S.players[k].token)}</i>`).join('')}</div><div><b>${esc(mom.tag)}</b><strong>${esc(mom.big)}</strong></div></div><p>${esc(mom.text)}</p></div>` : ''}
+    <div class="pod">${podium.map((r) => { const n = at(r); return `<div class="p${n}" data-at="${revealAt(n)}" style="--pc:${r.p.color};--pi:${inkOn(r.p.color)}"><span class="tk">${n ? '' : `<span class="cr">${Art.ui('crown')}</span>`}${Art.token(r.p.token)}</span><b>${esc(nick(r.p.name))}</b>${r.p.out ? '<span class="bk">Bankrupt</span>' : `<span class="cnt" data-v="${r.v}" data-d="${revealAt(n)}">$0</span>`}<u>${n + 1}</u></div>`; }).join('')}</div>
+    ${nextUp()}<div class="roasts">${rank.map((r, n) => `<div class="li rv" data-at="${(+revealAt(n) + 0.25).toFixed(2)}" style="border-left-color:${r.p.color}"><span class="tk">${Art.token(r.p.token)}</span><div class="t"><b>${esc(roasts[r.k][0])}</b><small class="roast">${esc(roasts[r.k][1])}</small>${r.p.out ? '' : `<small class="breakdown">${fmt(r.p.cash)} cash + ${fmt(r.v - r.p.cash)} property${S.steady ? ' · Lease earnings ' + fmt(r.p.leases || 0) : ''}</small>`}</div></div>`).join('')}</div>
+    ${teased}${newLooks.length ? `<button class="tease rv" id="tease" data-at="${(roll + 0.5).toFixed(2)}"><span>${Art.look(newLooks[0].kind, newLooks[0].it.id)}</span><b>${newLooks.length > 1 ? newLooks.length + ' new looks' : 'New ' + KIND[newLooks[0].kind][1] + '!'}</b><small>Tap to see ${newLooks.length > 1 ? 'them' : 'it'}</small></button>` : ''}${unlocked ? `<div class="unlock rv" data-at="${(roll + 0.6).toFixed(2)}"><b>Unlocked for your next game</b><small>Sabotage cards, the COE bidding war and kopitiam rumours. Now you can play dirty.</small></div>` : ''}<div class="tallywrap rv" data-at="${(roll + 0.9).toFixed(2)}">${tallyHTML(S.players.map((p) => p.name), w.name)}</div>
+    ${NET && !NET.host ? `<p class="wait">The host can start a rematch.</p><div class="row foot"><button class="alt" id="set">Leave room</button><button class="big ib" id="share">${Art.ui('camera')}<span>Share picture</span></button></div>` : `<div class="row foot"><button class="alt" id="set" style="padding:8px 10px">${NET ? 'Close room' : 'Main menu'}</button><button class="alt ib" id="share" style="padding:8px 12px">${Art.ui('camera')}<span>Share</span></button><button class="big" id="again" style="flex-grow:2">Rematch</button></div>`}</div>`, (m) => {
+    m.querySelectorAll('[data-at]').forEach((x) => { if (x.classList.contains('nextU')) x.dataset.at = roll + 0.8; setTimeout(() => x.classList.add('in'), +x.dataset.at * 1000); });
+    if (mom) setTimeout(() => { const b = $('.sheet.over', m); if (!b) return; b.classList.remove('first'); $('.roasts', b).before($('.mom', b)); $('.mom', b).style.animation = 'none'; b.scrollTop = 0; if (G3 && S && S.phase === 'over' && !modal.classList.contains('peek')) final3(); insets3(); }, Math.max(0, lead - 0.2) * 1000);
     m.querySelectorAll('.cnt').forEach((c) => countUp(c, +c.dataset.v, +c.dataset.d * 1000, 900));
     const sh = $('#share', m);
     let made = null; const ready = () => (made = made || sharePicture(rank, roasts, mom));
     if (sh) sh.onclick = () => { Snd.click(); showPicture(ready, shareText(rank, roasts, mom), sh); };
+    // A new look is shown properly when you leave for the menu, or as soon as you tap it.
+    // A rematch starts at once: the look then waits for the next time you leave the results.
+    owed.push(...newLooks);
+    const first = (go) => { const l = owed.splice(0); if (!l.length) { go(); return; } modal.style.visibility = 'hidden'; reveal(l, () => { modal.style.visibility = ''; go(); }); };
+    if ($('#tease', m)) $('#tease', m).onclick = () => { Snd.click(); $('#tease', m).remove(); first(() => { c3('showcase', null); c3('setTheme', worn().theme); bodyC.add('ended'); if (S && S.phase === 'over') final3(); insets3(); }); };
     const ag = $('#again', m);
-    if (ag) ag.onclick = () => { closeModal(); track('rematch', 'Rematch'); if (NET && NET.host) { NET.guests.forEach((g) => { g.seat = null; }); hostStart(); } else if (lastCfg && lastCfg.daily) startDaily(lastCfg.players.map((p) => ({ name: p.name, kind: p.kind, token: p.token }))); else startGame(Object.assign({}, lastCfg, { simple: false })); };
-    $('#set', m).onclick = () => { closeModal(); if (NET) netLeave(); S = null; setup(); };
+    if (ag) ag.onclick = () => { closeModal(); track('rematch', 'Rematch'); if (NET && NET.host) { NET.guests.forEach((g) => { g.seat = null; }); if (NET.guests.length) hostStart(); else { netLeave(); S = null; setup(); toast('Everyone has left the room.'); } } else if (lastCfg && lastCfg.daily) startDaily(lastCfg.players.map((p) => ({ name: p.name, kind: p.kind, token: p.token }))); else startGame(Object.assign({}, lastCfg, { simple: false, trial: null })); };
+    $('#set', m).onclick = () => first(() => { closeModal(); if (NET) netLeave(); S = null; setup(); });
     if (mom) { if (mom.kind === 'hit' || mom.kind === 'deal' || mom.kind === 'broke') Snd.slam(); else Snd.heng(); }
     setTimeout(() => { if ($('.sheet.over', m)) Snd.drumroll(roll - lead); }, lead * 1000);
     for (let n = steps - 1; n > 0; n--) setTimeout(() => Snd.reveal(), (lead + gap * (steps - 1 - n)) * 1000);
     setTimeout(() => {
       const box = $('.sheet.over', m); if (!box || !S || S.phase !== 'over') return;
       box.classList.add('done');
-      Snd.huat();
+      Snd.huat(); if (G3) FX3(8);
       FX.burst(innerWidth * 0.3, innerHeight * 0.4, 50, 'confetti'); FX.burst(innerWidth * 0.7, innerHeight * 0.4, 50, 'confetti');
       if (isHuman(S.winner)) FX.fireworks(7);
       if (!isHuman(S.winner)) botSay(S.winner, 'boss', true);
@@ -1717,7 +2559,9 @@ function gameOver() {
 
 // ---------------- Setup ----------------
 // Player colours stay clear of the eight district colours, and of each other for colour-blind players.
-const COLORS = ['#1746c7', '#b85cf5', '#23262f', '#066b70'];
+const COLORS = ['#2a50fb', '#f88f05', '#fb62cc', '#24924f']; // blue, orange, pink, green
+// Games saved before 3.0 used darker colours: bring them along.
+const OLD_COLORS = { '#1746c7': COLORS[0], '#b85cf5': COLORS[1], '#23262f': COLORS[2], '#066b70': COLORS[3], '#2a4dff': COLORS[0], '#cf6bff': COLORS[1], '#00a99a': COLORS[2], '#a9dc14': COLORS[3] };
 const DEF = [
   { name: 'You', kind: 'human', token: 0 },
   { name: 'Ah Beng', kind: 'bot', token: 3 },
@@ -1727,30 +2571,45 @@ const DEF = [
 let lastCfg = null;
 const firstGame = () => !prefs.done && !store.get(WINS);
 const SAB_TOKENS = H.POWERS.map((p, i) => (p.key === 'otter' || p.key === 'robo' ? i : -1)).filter((i) => i >= 0); // powers that need sabotage cards
-function charSheet(seats, k, done) {
-  const who = (seats[k].name || '').trim() || 'Player ' + (k + 1);
+function charSheet(seats, k, done, fromShelf) {
+  const who = (seats[k].name || '').trim() || 'Player ' + (k + 1), was = seats[k].token;
   const taken = (i) => seats.findIndex((x, j) => j !== k && x.kind !== 'off' && x.token === i);
-  const card = (i) => { const t = Art.TOKENS[i], o = taken(i); return `<button class="cc${i === seats[k].token ? ' on' : ''}" data-c="${i}"${o >= 0 ? ' disabled' : ''}><span class="ct">${Art.token(i)}</span><b>${esc(t.name)}</b><small>${o >= 0 ? 'Taken by ' + esc((seats[o].name || '').trim() || 'Player ' + (o + 1)) : esc(t.line)}</small>${prefs.powers && H.POWERS[i] ? `<em class="pow">${esc(H.POWERS[i].name)}: ${esc(H.POWERS[i].text)}</em>` : ''}</button>`; };
-  const grp = (v, label) => `<div class="cg">${label}</div><div class="cgrid">${Art.TOKENS.map((t, i) => t.vibe === v ? card(i) : '').join('')}</div>`;
-  soft(true);
-  openModal(`<div class="sheet chars"><h2>Pick a character for ${esc(who)}</h2>${grp('cute', 'Cute')}${grp('cool', 'Cool')}<div class="row" style="justify-content:center"><button class="alt" id="cx">Done</button></div></div>`, (m) => {
-    m.querySelectorAll('[data-c]').forEach((b) => b.onclick = () => {
-      seats[k].token = +b.dataset.c; Snd.buy ? Snd.buy() : Snd.click();
-      m.querySelectorAll('.cc').forEach((x) => x.classList.toggle('on', x === b));
-      b.classList.add('pop');
-      setTimeout(() => { soft(false); closeModal(); done(); }, 380);
-    });
-    modalCancel = () => { soft(false); done(); };
-    $('#cx', m).onclick = () => { soft(false); closeModal(); done(); };
+  let on = was;
+  const show = () => { if (G3) showLook({ token: on, color: COLORS[k] || COLORS[0], outfit: seats[k].kind === 'human' && seats.findIndex((x) => x.kind === 'human') === k ? looks().eq.outfit : 'none', hideDice: true }); };
+  const about = () => { const t = Art.TOKENS[on], p = H.POWERS[on]; return `${G3 ? '' : `<span class="ct">${Art.token(on)}</span>`}<div><b>${esc(t.name)}</b><small>${esc(t.line)}</small>${prefs.powers !== false && p ? `<em>${Art.ui('star')}<span>${esc(p.text)}</span></em>` : ''}</div>`; };
+  bodyC.add('shelf'); soft(true);
+  const end = () => { bodyC.remove('shelf'); soft(false); if (!fromShelf) { if (G3) { c3('showcase', null); view3 = 'attract'; } } done(); };
+  openModal(`<div class="sheet chars"><h2>${who === 'You' ? 'Pick your character' : 'Pick for ' + esc(who)}</h2><div class="chA" aria-live="polite">${about()}</div><div class="faces">${Art.TOKENS.map((t, i) => { const o = taken(i); return `<button data-c="${i}" class="${i === on ? 'on' : ''}" aria-label="${esc(t.name)}${o >= 0 ? ', taken' : ''}"${o >= 0 ? ' disabled' : ''}>${Art.token(i)}${o >= 0 ? '<i>Taken</i>' : ''}</button>`; }).join('')}</div><div class="row"><button class="big" id="cx">Done</button></div></div>`, (m) => {
+    m.querySelectorAll('[data-c]').forEach((b) => b.onclick = () => { on = seats[k].token = +b.dataset.c; Snd.good(); m.querySelectorAll('[data-c]').forEach((x) => x.classList.toggle('on', x === b)); $('.chA', m).innerHTML = about(); show(); });
+    modalCancel = end; $('#cx', m).onclick = () => { closeModal(); end(); };
   });
+  show();
+}
+const leaveHome = () => { $('#setup').style.display = 'none'; bodyC.remove('home'); };
+// Where the only person in a saved game stands, for the Continue button.
+function placeOf(s) {
+  try {
+    const me = s.players.filter((p) => p.kind === 'human'); if (me.length !== 1) return ' · ' + s.players.length + ' players';
+    const order = s.players.filter((p) => !p.out).map((p) => p.id).sort((a, b) => H.netWorth(s, b) - H.netWorth(s, a));
+    return ' · ' + (me[0].name === 'You' ? 'You are ' : me[0].name + ' is ') + ['1st', '2nd', '3rd', '4th'][order.indexOf(me[0].id)];
+  } catch (e) { return ''; }
+}
+// Without 3D the home screen gets a drawn skyline instead.
+const HERO = [[1, 5, 'hdb', 0], [2, 4, 'hdb', 0], [3, 5, 'hdb', 1], [5, 2, 'condo', 2], [6, 0, 'hdb', 3], [15, 3, 'condo', 3], [16, 4, 'condo', 3], [17, 2, 'gcb', 1], [19, 4, 'hdb', 2], [20, 5, 'gcb', 2]];
+function heroFlat() {
+  const h = $('.hero'); if (!h || G3 || state3 === 'loading' || h.firstChild) return;
+  h.innerHTML = Art.city(400, 170, HERO.map(([slot, lvl, tier, k]) => ({ i: slot, slot, lvl, tier, own: COLORS[k], col: '#ffc21a', from: null })), 'night').replace(/ width="400" height="170"/, ' preserveAspectRatio="xMidYMax meet"');
 }
 function setup() {
   const el = $('#setup');
+  early = false; queued = null; runId++; busy = false; rushing = false; [...naps].forEach((x) => x.end()); recapClose();
+  bodyC.add('home'); bodyC.remove('photo', 'ended'); photo = null; hideBanner(); $('#vig').className = '';
+  if (G3) { c3('danger', null); c3('reach', null); c3('spotlight', null); home3(); }
   el.style.display = 'flex';
   const seats = (prefs.seats || DEF).map((x) => Object.assign({}, x));
-  const saved = store.get(SAVE);
+  let saved = store.get(SAVE); if (saved && !okSave(saved)) saved = null;
   let view = 'home';
-  function startNow() {
+  function startNow(trial) {
     const me = seats.find((x) => x.kind === 'human') || seats[0];
     const pool = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].filter((t) => t !== me.token);
     const used = seats.filter((x) => x.kind === 'bot' && x.token !== me.token).map((x) => x.token);
@@ -1760,35 +2619,40 @@ function setup() {
     prefs.seats = seats; store.set(PREFS, prefs);
     startGame({
       players: [{ name: (me.name || '').trim() || 'You', kind: 'human', token: me.token, color: COLORS[0] }, { name: 'Ah Beng', kind: 'bot', token: toks[0], color: COLORS[1] }, { name: 'Auntie Mei', kind: 'bot', token: toks[1], color: COLORS[2] }, { name: 'Uncle Lim', kind: 'bot', token: toks[2], color: COLORS[3] }],
-      maxRounds: 15, botStyle: 'kiasu', ballot: true, auctions: true, powers: true, chaos: false, luck: true, now: true, simple,
+      maxRounds: 15, botStyle: 'kiasu', ballot: true, auctions: true, powers: true, chaos: false, luck: prefs.luck !== false, minis: prefs.mini !== false, now: true, simple, trial: trial || null,
     });
   }
   function drawHome() {
-    el.innerHTML = `<div class="wrap home"><div><h1>Huat Ah!</h1><div class="sub">The Singapore property game. BTO to GCB, one dice roll at a time.</div><div class="hero"></div>${saved ? '<button class="big" id="resume" style="width:100%;margin-top:8px">Continue last game</button>' : ''}${tallyHTML() ? `<div class="setally">${tallyHTML()}</div>` : ''}</div>
+    const room = lastRoom(), sk = streak(dailyDays()), tile = (id, icon, label, dot) => `<button class="hb" id="${id}"><span class="hi">${Art.ui(icon)}</span>${label}${dot ? '<i class="dot"></i>' : ''}</button>`;
+    const sub = saved ? 'Round ' + Math.min(saved.round, saved.maxRounds || saved.round) + (saved.maxRounds ? ' of ' + saved.maxRounds : '') + placeOf(saved) : '';
+    el.innerHTML = `<div class="wrap home"><div class="logo"><h1>Huat<br> Ah!</h1><div class="sub">The Singapore property game. BTO to GCB, one dice roll at a time.</div><div class="build3">Building Singapore...</div></div><div class="hero" aria-hidden="true"></div>
     <div class="homeb">
-      <button class="hb now" id="now"><span class="hi">\u{1F3B2}</span><span><b>Play now</b><small>You vs 3 bots, 15 rounds. Jump straight in.</small></span></button>
-      <button class="hb friends" id="friends"><span class="hi">\u{1F465}</span><span><b>Play with friends</b><small>Online with a room code, or pass one phone around.</small></span></button>
-      <button class="hb daily" id="daily"><span class="hi">\u{1F3C6}</span><span><b>Daily challenge</b><small>${dailyLine()}</small></span></button>
-      <button class="hb custom" id="custom"><span class="hi">\u2699\uFE0F</span><span><b>Custom game</b><small>Pick players, characters, length and house rules.</small></span></button>
-      <button class="ghost" id="rules" style="width:100%">How to play</button>
-    </div></div>`;
-    const hero = $('.hero', el);
-    hero.innerHTML = heroSVG();
+      ${room ? `<button class="hb main" id="rejoin">Back to your game<small>Room ${esc(room.code)}. Your seat is waiting.</small></button><button class="hb second now" id="now">New game<small>You vs 3 bots, 15 rounds</small></button>` : saved ? `<button class="hb main" id="resume">Continue<small>${esc(sub)}</small></button><button class="hb second now" id="now">New game<small>You vs 3 bots, 15 rounds</small></button>` : '<button class="hb main now" id="now">Play now<small>You vs 3 bots, 15 rounds</small></button>'}
+      <div class="famR"><button class="fam" id="fam" role="switch" aria-checked="${prefs.luck === false}"><span class="ic">${Art.ui('family')}</span><span><b>Family mode</b> ${mini() && can3() ? 'No jackpot' : 'No jackpot, no 4D'}</span><i></i></button>${mini() && can3() ? `<button class="fam" id="famG" role="switch" aria-checked="${prefs.mini !== false}"><span class="ic">${Art.ui('pad')}</span><span><b>Mini games</b> 3 per game</span><i></i></button>` : ''}</div>
+      <button class="hb strip" id="daily"><span><b>Daily challenge</b><small>${streakLine(sk)}</small></span>${stampsHTML(sk.n, sk.done)}</button>
+      <div class="tiles">${mini() && can3() ? tile('minis', 'pad', 'Mini games') : ''}${tile('friends', 'friends', 'Friends')}${tile('looks', 'shirt', 'Collection', looks().fresh.length)}${tile('custom', 'sliders', 'Custom')}${mini() && can3() ? '' : tile('rules', 'help', 'How to')}</div>
+    </div>${mini() && can3() ? `<button class="ruleB" id="rules" aria-label="How to play">${Art.ui('help')}</button>` : ''}</div>`;
+    if (load3P || !can3()) heroFlat();
+    insets3();
     $('#now', el).onclick = () => { Snd.click(); track('play-now', 'Play now'); startNow(); };
+    $('#fam', el).onclick = () => { prefs.luck = prefs.luck === false; store.set(PREFS, prefs); Snd.click(); $('#fam', el).setAttribute('aria-checked', String(prefs.luck === false)); };
+    if ($('#famG', el)) $('#famG', el).onclick = () => { prefs.mini = prefs.mini === false; store.set(PREFS, prefs); Snd.click(); $('#famG', el).setAttribute('aria-checked', String(prefs.mini !== false)); };
+    if ($('#rejoin', el)) $('#rejoin', el).onclick = () => { Snd.click(); backToRoom(room); };
+    $('#looks', el).onclick = () => { Snd.click(); collection(); };
+    redrawHome = () => { if (view === 'home' && bodyC.contains('home')) drawHome(); }; playNow = (pack) => startNow(pack);
     $('#friends', el).onclick = () => { Snd.click(); friendsSheet(); };
-    $('#daily', el).onclick = () => { prefs.seats = seats; store.set(PREFS, prefs); startDaily(seats); };
+    $('#daily', el).onclick = () => { Snd.click(); dailySheet(() => { prefs.seats = seats; store.set(PREFS, prefs); startDaily(seats); }); };
+    if ($('#minis', el)) $('#minis', el).onclick = () => { Snd.click(); miniPage(); };
     $('#custom', el).onclick = () => { Snd.click(); view = 'custom'; draw(); };
-    $('#rules', el).onclick = () => showHowTo();
-    const rt = $('#rtally', el);
-    if (rt) rt.onclick = () => { if (rt.dataset.sure) { store.del(WINS); Snd.click(); draw(); } else { rt.dataset.sure = '1'; rt.textContent = 'Tap again to reset'; } };
+    $('#rules', el).onclick = () => { Snd.click(); showHowTo(); };
     const r = $('#resume', el);
-    if (r) r.onclick = () => { lastCfg = null; S = saved; el.style.display = 'none'; begin(); };
+    if (r) r.onclick = () => { Snd.huat(); lastCfg = null; S = saved; leaveHome(); try { begin(); } catch (e) { console.warn('Save not opened: ' + (e && e.message)); store.del(SAVE); S = null; busy = false; setup(); toast('That saved game could not be opened. Start a new one.'); } };
   }
   function friendsSheet() {
     soft(true);
-    openModal(`<div class="sheet online"><h2>Play with friends</h2><p>How are you playing?</p>
-      <button class="online" id="fOn"><b>Everyone on their own phone</b><small>Host a room and share a 4-letter code.</small></button>
-      <button class="online pass" id="fPass"><b>Pass one phone around</b><small>Set up the players, then take turns on this phone.</small></button>
+    openModal(`<div class="sheet"><h2>Play with friends</h2>
+      <button class="way a" id="fOn">${Art.ui('phones')}<b>Everyone on their own phone</b><small>Host a room and share a 4-letter code.</small></button>
+      <button class="way" id="fPass">${Art.ui('pass')}<b>Pass one phone around</b><small>Set up the players, then take turns on this phone.</small></button>
       <div class="row"><button class="alt" id="fX">Back</button></div></div>`, (m) => {
       $('#fOn', m).onclick = () => { closeModal(); prefs.seats = seats; store.set(PREFS, prefs); onlineSheet(); };
       $('#fPass', m).onclick = () => {
@@ -1799,35 +2663,27 @@ function setup() {
       $('#fX', m).onclick = () => closeModal();
     });
   }
-  // Home screen picture: tonight's city, with the four players on the riverfront.
-  const HERO = [[1, 5, 'hdb', 0], [2, 4, 'hdb', 0], [3, 5, 'hdb', 1], [5, 2, 'condo', 2], [6, 0, 'hdb', 3], [15, 3, 'condo', 3], [16, 4, 'condo', 3], [17, 2, 'gcb', 1], [19, 4, 'hdb', 2], [20, 5, 'gcb', 2]];
-  function heroSVG() {
-    const items = HERO.map(([slot, lvl, tier, k]) => ({ i: slot, slot, lvl, tier, own: COLORS[k], col: '#ffc21a', from: null }));
-    const who = seats.filter((x) => x.kind !== 'off').map((x, k) => `<g transform="translate(${50 + k * 84} 128) scale(1.2)">${Art.TOKENS[x.token].g}</g>`).join('');
-    return `<svg viewBox="0 0 400 176" preserveAspectRatio="xMidYMax slice" aria-hidden="true" style="background:linear-gradient(#171a4a,#4b2a6b 60%,#e07a5f)">${Art.city(400, 170, items, 'night').replace(/^<svg[^>]*>/, '<g>').replace(/<\/svg>$/, '</g>')}${who}</svg>`;
-  }
   function draw() {
     if (view === 'home') return drawHome();
-    el.innerHTML = `<div class="wrap"><div><button class="ghost back" id="back">\u2190 Back</button><h1>Custom game</h1></div>
-    <div><div style="font:800 18px 'Baloo 2'">Players <small class="hintc">tap a character to change it</small></div>${seats.map((s, k) => `<div class="seat" style="border-left:6px solid ${COLORS[k]}${s.kind === 'off' ? ';opacity:.55' : ''}"><button class="chr" data-k="${k}" aria-label="Change character for ${esc(s.name || 'Player ' + (k + 1))}"><span class="tk">${Art.token(s.token)}</span><small>${esc(Art.TOKENS[s.token].name)}</small><i class="ed">Change</i></button><input data-n="${k}" maxlength="12" value="${esc(s.name)}" aria-label="Name"><select data-s="${k}" aria-label="Who plays"><option value="human"${s.kind === 'human' ? ' selected' : ''}>Person</option><option value="bot"${s.kind === 'bot' ? ' selected' : ''}>Bot</option>${k > 1 ? `<option value="off"${s.kind === 'off' ? ' selected' : ''}>Off</option>` : ''}</select></div>`).join('')}
-    <div style="font:800 18px 'Baloo 2';margin-top:6px">How long?</div>
-    <div class="lens" role="radiogroup" aria-label="Game length">
-      <button class="lenb${prefs.len == 10 ? ' on' : ''}" data-len="10" role="radio" aria-checked="${prefs.len == 10}"><b>Quick</b><small>10 rounds. A short sit-down.</small></button>
-      <button class="lenb${prefs.len == 15 ? ' on' : ''}" data-len="15" role="radio" aria-checked="${prefs.len == 15}"><b>Standard</b><small>15 rounds. Time to build and collect.</small></button>
-      <button class="lenb${prefs.len == 25 ? ' on' : ''}" data-len="25" role="radio" aria-checked="${prefs.len == 25}"><b>Long</b><small>25 rounds. Towers everywhere.</small></button>
-    </div>
-    <button class="ghost endless${prefs.len == 0 ? ' on' : ''}" data-len="0">${prefs.len == 0 ? 'No round limit: play till one player is left' : 'Or play with no round limit'}</button>
+    const sw = (id, on, label, text, cls = '') => `<label class="steady ${cls}"><input type="checkbox" id="${id}" ${on ? 'checked' : ''}><span><b>${label}</b><small>${text}</small></span></label>`;
+    const was = $('.cust', el), scroll = was ? was.scrollTop : 0;
+    el.innerHTML = `<div class="wrap cust"${was ? ' style="animation:none"' : ''}><div class="hd"><button class="back" id="back" aria-label="Back">${Art.ui('back', true)}</button><h1>Custom game</h1></div>
+    <h3>Players <small>Tap a character to change it</small></h3>${seats.map((s, k) => `<div class="seat ${s.kind}" style="--pc:${COLORS[k]}"><button class="chr" data-k="${k}" aria-label="Change character for ${esc(s.name || 'Player ' + (k + 1))}"><span class="tk">${Art.token(s.token)}</span><i class="ed">${Art.ui('swap')}</i></button><input data-n="${k}" maxlength="12" value="${esc(s.name)}" aria-label="Name"><select data-s="${k}" aria-label="Who plays"><option value="human"${s.kind === 'human' ? ' selected' : ''}>Person</option><option value="bot"${s.kind === 'bot' ? ' selected' : ''}>Bot</option>${k > 1 ? `<option value="off"${s.kind === 'off' ? ' selected' : ''}>Off</option>` : ''}</select></div>`).join('')}
+    <h3>How long?</h3>
+    <div class="lens" role="radiogroup" aria-label="Game length">${[[10, 'Quick', '10 rounds. A short sit-down.'], [15, 'Standard', '15 rounds. Time to build and collect.'], [25, 'Long', '25 rounds. Towers everywhere.']].map(([n, t, d]) => `<button class="lenb${prefs.len == n ? ' on' : ''}" data-len="${n}" role="radio" aria-checked="${prefs.len == n}"><b>${t}</b><small>${d}</small></button>`).join('')}</div>
+    <button class="endless${prefs.len == 0 ? ' on' : ''}" data-len="0">${prefs.len == 0 ? 'No round limit: play till one player is left' : 'Or play with no round limit'}</button>
     <details class="more"${prefs.moreOpen ? ' open' : ''}><summary>More options</summary>
-    <label class="steady"><input type="checkbox" id="watchS" ${prefs.watch === false ? '' : 'checked'}><span><b>Watch opponents' moves</b><small>See each step of the bots' pieces. Turn off to skip straight to where they land.</small></span></label>
-    ${prefs.len ? `<label class="steady"><input type="checkbox" id="steady" ${prefs.steady ? 'checked' : ''}><span><b>Steady rent</b><small>Earn cash from homes every round. Collect 35% less when rivals land on buildings of 3 storeys or more.</small></span></label>` : ''}
-    <label class="steady"><input type="checkbox" id="ballot" ${prefs.ballot ? 'checked' : ''}><span><b>BTO Ballot start</b><small>Everyone starts with 2 HDB homes, so deals start from round 1.</small></span></label>
-    <label class="steady"><input type="checkbox" id="auctions" ${prefs.auctions ? 'checked' : ''}><span><b>Auctions</b><small>When someone passes on a place, everyone bids for it.</small></span></label>
-    <label class="steady"><input type="checkbox" id="powers" ${prefs.powers ? 'checked' : ''}><span><b>Character powers</b><small>Each character has a small special power.</small></span></label>
-    <label class="steady"><input type="checkbox" id="luck" ${prefs.luck !== false ? 'checked' : ''}><span><b>Jackpot and 4D</b><small>A slot machine with a pot that must drop by ${fmt(H.POT_CAP)}, and a 4D pool every ${H.FOUR_EVERY} rounds.</small></span></label>
-    <label class="steady chaos"><input type="checkbox" id="chaos" ${prefs.chaos ? 'checked' : ''}><span><b>Chaos Mode</b><small>News every 2 rounds, more wild events, sabotage cards for everyone.</small></span></label>
-    <div class="opt">Bots <select id="sty"><option value="kiasu"${prefs.style === 'kiasu' ? ' selected' : ''}>Kiasu (buy everything)</option><option value="chill"${prefs.style === 'chill' ? ' selected' : ''}>Chill (keep more cash)</option></select></div></details>
-    <div class="row"><button class="big" id="go">${prefs.len == 10 ? 'Start quick game' : prefs.len == 0 ? 'Start, no limit' : prefs.len == 25 ? 'Start long game' : prefs.len == 15 ? 'Start standard game' : 'Start'}</button><button class="ghost" id="rules">How to play</button></div>
-    </div></div>`;
+    ${sw('watchS', prefs.watch !== false, "Watch opponents' moves", "See each step of the bots' pieces. Turn off to skip straight to where they land.")}
+    ${prefs.len ? sw('steady', prefs.steady, 'Steady rent', 'Earn cash from homes every round. Collect 35% less when rivals land on buildings of 3 storeys or more.') : ''}
+    ${sw('ballot', prefs.ballot, 'BTO Ballot start', 'Everyone starts with 2 HDB homes, so deals start from round 1.')}
+    ${sw('auctions', prefs.auctions, 'Auctions', 'When someone passes on a place, everyone bids for it.')}
+    ${sw('powers', prefs.powers, 'Character powers', 'Each character has a small special power.')}
+    ${sw('luck', prefs.luck !== false, 'Jackpot and 4D', `A slot machine with a pot that must drop by ${fmt(H.POT_CAP)}, and a 4D pool every ${H.FOUR_EVERY} rounds. Off in Family mode.`)}
+    ${mini() && can3() ? sw('minis', mgWanted(seats), 'Mini games', seats.filter((s) => s.kind === 'human').length > 1 ? 'Everyone takes a turn on this phone. Winners get a little game money.' : 'Three quick games along the way. Winners get a little game money.') : ''}
+    ${sw('chaos', prefs.chaos, 'Chaos Mode', 'News every 2 rounds, more wild events, sabotage cards for everyone.', 'chaos')}
+    <div class="opt">Bots <select id="sty" aria-label="How bots play"><option value="kiasu"${prefs.style === 'kiasu' ? ' selected' : ''}>Kiasu (buy everything)</option><option value="chill"${prefs.style === 'chill' ? ' selected' : ''}>Chill (keep more cash)</option></select></div></details>
+    <div class="row foot"><button class="alt" id="rules">How to play</button><button class="big" id="go" style="flex-grow:2">${prefs.len == 10 ? 'Start quick game' : prefs.len == 0 ? 'Start, no limit' : prefs.len == 25 ? 'Start long game' : prefs.len == 15 ? 'Start standard game' : 'Start'}</button></div></div>`;
+    if (was) $('.cust', el).scrollTop = scroll; insets3();
     $('#back', el).onclick = () => { Snd.click(); prefs.seats = seats; store.set(PREFS, prefs); view = 'home'; draw(); };
     el.querySelectorAll('[data-k]').forEach((t) => t.onclick = () => { Snd.click(); charSheet(seats, +t.dataset.k, draw); });
     el.querySelectorAll('[data-n]').forEach((t) => t.oninput = () => { seats[+t.dataset.n].name = t.value; });
@@ -1838,7 +2694,8 @@ function setup() {
     const bal = $('#ballot', el);
     if (bal) bal.onchange = () => { prefs.ballot = bal.checked; };
     $('#auctions', el).onchange = (e) => { prefs.auctions = e.target.checked; };
-    $('#luck', el).onchange = (e) => { prefs.luck = e.target.checked; };
+    $('#luck', el).onchange = (e) => { prefs.luck = e.target.checked; store.set(PREFS, prefs); };
+    if ($('#minis', el)) $('#minis', el).onchange = (e) => { if (seats.filter((s) => s.kind === 'human').length > 1) prefs.miniPass = e.target.checked; else prefs.mini = e.target.checked; store.set(PREFS, prefs); };
     $('#watchS', el).onchange = (e) => { prefs.watch = e.target.checked; store.set(PREFS, prefs); };
     const mo = $('details.more', el); if (mo) mo.ontoggle = () => { prefs.moreOpen = mo.open; };
     $('#powers', el).onchange = (e) => { prefs.powers = e.target.checked; draw(); };
@@ -1852,17 +2709,182 @@ function setup() {
       startGame({
         players: seats.map((s, k) => ({ ...s, color: COLORS[k] })).filter((s) => s.kind !== 'off').map((s, k) => ({ name: (s.name || '').trim() || 'Player ' + (k + 1), kind: s.kind, token: s.token, color: s.color })),
         maxRounds: prefs.len, steady: prefs.steady, botStyle: prefs.style, ballot: prefs.ballot,
-        auctions: prefs.auctions, powers: prefs.powers, chaos: prefs.chaos, luck: prefs.luck !== false,
+        auctions: prefs.auctions, powers: prefs.powers, chaos: prefs.chaos, luck: prefs.luck !== false, minis: mgWanted(play),
       });
     };
   }
   draw();
 }
+// ---------------- Mini games ----------------
+// mini.js is an extra: if it is missing or broken, there are simply no mini games.
+let MGX;
+function mini() {
+  if (MGX === undefined) { MGX = null; try { const m = window.Mini || window.__miniCode(); if (m && m.list().length) { MGX = window.Mini = m; } } catch (e) { console.warn('No mini games: ' + (e && e.message)); } }
+  return MGX;
+}
+const MG_BEST = 'huat.mini.v1', MG_UNIT = { dash: ['coin', 'coins'], chope: ['table', 'tables'], lohei: ['cm', 'cm'] };
+const mgSay = (id, n) => { const u = MG_UNIT[id] || ['point', 'points']; return Math.max(0, n) + ' ' + u[n === 1 ? 0 : 1]; };
+const mgMine = () => { const b = store.get(MG_BEST); return b && b.v === 1 && b.best ? Object.assign({ won: {} }, b) : { v: 1, best: {}, won: {} }; };
+const mgBest = () => mgMine().best;
+const mgLevels = (id) => ['easy', 'normal', mgMine().won[id] ? 'hard' : 'normal']; // one bot gets good once you have beaten them all
+// Keeps the best score of this phone. Returns true for a new best (the first score counts as one).
+function mgKeep(id, n, won) { const b = mgMine(), rec = n > (b.best[id] || 0); if (rec) b.best[id] = n; if (won) b.won[id] = 1; if (rec || won) store.set(MG_BEST, b); return rec; }
+const mgInfo = (id) => mini().list().find((g) => g.id === id) || { id, name: 'Mini game', how: '' };
+let mgOn = false;
+// One mini game on the whole screen. Resolves to {scores, order, skipped}; the score of someone who skips is -1.
+const MG_WINS = { dash: 'Most coins wins', chope: 'Most tables wins', lohei: 'Highest toss wins' };
+const mgSub = (id, name) => esc(name) + (/[!?.]$/.test(name) ? ' ' : '. ') + (MG_WINS[id] || 'Highest score wins') + '.';
+async function mgPlay(id, o) {
+  const M = mini(), box = $('#mini'); if (!M || !box) return null;
+  let skip = false, got = null; const tell = o.onScore; o = Object.assign({}, o, { onScore: (n) => { if (got != null) return; got = Math.round(Number(n) || 0); if (tell) tell(got); } }); mgOn = true; bodyC.add('mgon'); $('#fx').style.display = 'none';
+  box.innerHTML = '<button id="mgX">Skip</button>'; $('#mgX').onclick = () => { if (skip) return; skip = true; Snd.click(); M.stop(); };
+  let r = null; try { r = await M.play(id, o); } catch (e) { r = null; }
+  mgOn = false; bodyC.remove('mgon'); $('#fx').style.display = ''; box.innerHTML = ''; insWas = null; insets3();
+  if (!r || !Array.isArray(r.scores)) return null;
+  const scores = r.scores.map((n) => Math.round(Number(n) || 0)); if (got != null) { scores[o.me] = got; skip = false; } else if (skip) scores[o.me] = -1; // skipping the photo at the end costs nothing
+  return { scores, order: r.order, skipped: skip, drawn: r.drawn !== false };
+}
+const mgRank = (scores, order) => scores.map((n, k) => k).sort((a, b) => scores[b] - scores[a] || order.indexOf(a) - order.indexOf(b));
+const mgPod = (id, list, ranks, prize) => { const l = [ranks[1], ranks[0], ranks[2], ranks[3]].filter((k) => k != null); return `<div class="pod mgP">${l.map((k) => { const n = ranks.indexOf(k), p = list[k]; return `<div class="p${n} in" style="--pc:${p.color};--pi:${inkOn(p.color)};animation-delay:${(0.12 * (ranks.length - 1 - n)).toFixed(2)}s"><span class="tk">${n ? '' : `<span class="cr">${Art.ui('crown')}</span>`}${Art.token(p.token)}</span><b>${esc(nick(p.name))}</b><small>${p.score < 0 ? 'Skipped' : mgSay(id, p.score)}</small>${prize ? `<span class="cnt">+${fmt(prize[n])}</span>` : ''}<u>${n + 1}</u></div>`; }).join('')}</div>`; };
+// ---- mini games inside the board game ----
+// Three times in 15 rounds, before the first player's turn: everybody plays at once for a little game money.
+// The rounds before a COE auction, so two big interruptions never meet. Whoever runs the rules pays out the prizes.
+const MG_PRIZE = [600, 300, 150, 50], MG_LAST = 50, MG_CARD = 6, MG_SECS = 22; // money in thousands; seconds
+const mgPrizes = (n) => Array.from({ length: n }, (_, k) => (k === n - 1 ? MG_LAST : MG_PRIZE[k]));
+function mgSetup(s, on) {
+  delete s.minis; if (!on || !mini() || !can3()) return;
+  const list = mini().list().map((g) => g.id); if (!firstGame()) for (let k = list.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [list[k], list[j]] = [list[j], list[k]]; }
+  const max = s.maxRounds; s.minis = { list, n: 0, done: 0, at: max ? [3, 7, 11].map((r) => Math.max(2, Math.round(r * max / 15))).map((r) => (r > 3 && r % 4 === 0 ? r - 1 : r)) : null };
+}
+const mgWanted = (seats) => (seats.filter((x) => x.kind === 'human').length > 1 ? prefs.miniPass === true : prefs.mini !== false);
+const mgAlive = (s) => s.players.map((p, k) => k).filter((k) => !s.players[k].out);
+function miniDue(s) {
+  const M = s && s.minis; if (!M || s.phase !== 'roll' || s.again || M.done === s.round || !G3 || !mini() || H.finalRound(s)) return false;
+  const l = mgAlive(s); return s.turn === l[0] && l.length > 1 && l.some((k) => person(s, k)) && (M.at ? M.at.includes(s.round) : s.round % 4 === 3);
+}
+let mgLive = null; // the mini game being played here: {round, seats, got, stop}
+// The game from one seat. Everybody else is played by a bot of the same strength on every phone.
+const mgOpts = (g, k) => ({ players: g.seats.map((j, n) => { const p = S.players[j]; return { name: nick(p.name), token: p.token, color: p.color, outfit: p.outfit || 'none', human: j === k, level: g.lv[n] }; }), me: g.seats.indexOf(k), seed: g.seed, seconds: MG_SECS });
+// The card before: what it is, how to play, what there is to win. Resolves to true for Play, false for Skip.
+function mgCard(g, k, pass) {
+  const M = mini(), info = mgInfo(g.id), pr = mgPrizes(g.seats.length), p = S.players[k];
+  return new Promise((res) => {
+    let off = null, t = 0, left = MG_CARD; const go = (v) => { clearInterval(t); if (off) try { off(); } catch (e) { /* gone */ } if (mgLive) mgLive.stop = null; closeModal(); res(v); };
+    soft(false);
+    openModal(`<div class="sheet mgI"><h2>${esc(info.name)}<small>Mini game: everybody plays at once</small></h2>${pass ? `<div class="mgWho" style="--pc:${p.color};--pi:${inkOn(p.color)}"><span class="tk">${Art.token(p.token)}</span>Pass the phone to ${esc(p.name)}</div>` : ''}<div class="mgD" id="mgDemo"></div><p class="mgH">${esc(info.how)}</p>
+      <div class="mgW">${pr.map((n, j) => `<div class="w${j}"><i>${j + 1}</i>${fmt(n)}</div>`).join('')}</div><div class="row foot"><button class="alt" id="mgNo">Skip</button><button class="big" id="mgGo" style="flex-grow:2">${NET ? 'Starts in ' + left : 'Play'}</button></div></div>`, (m) => {
+      try { off = M.demo(g.id, $('#mgDemo', m), { token: p.token, color: p.color }); } catch (e) { off = null; }
+      $('#mgGo', m).onclick = () => { if (NET) return; Snd.click(); go(true); }; $('#mgNo', m).onclick = () => { Snd.click(); go(false); };
+    });
+    if (NET) t = setInterval(() => { left--; const b = $('#mgGo', modal); if (b) b.textContent = left > 0 ? 'Starts in ' + left : 'Go!'; if (left <= 0) go(true); }, 1000);
+    if (mgLive) mgLive.stop = () => go(false);
+    Snd.good();
+  });
+}
+// One seat's turn at it: card, play, score. Always gives scores for everyone.
+async function mgTurn(g, k, pass, onScore) {
+  const o = Object.assign(mgOpts(g, k), { onScore }), yes = await mgCard(g, k, pass), M = mini(); if (!S) return null;
+  let r = null; if (yes) { track('mini-' + g.id, 'Mini game played'); r = await mgPlay(g.id, o); if (r && !r.drawn) toast('This phone can’t show mini games right now, so a bot played for you.'); }
+  if (!r) { try { const x = M.sim(g.id, Object.assign({ idle: true }, o)); r = { scores: x.scores.map((n) => Math.round(Number(n) || 0)), order: x.order }; } catch (e) { r = { scores: g.seats.map(() => 0), order: g.seats.map((_, n) => n) }; } r.scores[o.me] = -1; r.skipped = true; }
+  if (!r.skipped && r.drawn !== false) { const w = mgRank(r.scores, r.order)[0] === o.me; r.rec = mgKeep(g.id, r.scores[o.me], w && !pass); }
+  return r;
+}
+function mgWaitCard(text) { soft(false); openModal(`<div class="cardbox passbox"><div class="med">${Art.ui('pad')}</div><h3>Mini game</h3><p>${text}</p></div>`); }
+// Only on the phone that runs the rules.
+async function miniRound() {
+  const id = runId, M = S.minis, list = M.list.length ? M.list : ['dash'], gid = list[M.n % list.length];
+  M.tries = M.round === S.round ? (M.tries || 0) + 1 : 1; M.round = S.round;
+  if (M.tries > 2) { M.done = S.round; M.n++; save(); next(); return; } // closed twice in the middle of it: move on
+  save(); if (NET) keepRoom(true); clearInterval(idleT); idleT = 0; clearTags(); recapClose(); if (boardOn) seeBoard(false); spotEnd(true);
+  const seats = mgAlive(S), bots = mgLevels(gid); let b = Math.floor(Math.random() * 3);
+  const g = { id: gid, round: S.round, seed: 1 + Math.floor(Math.random() * 1e9), seats, lv: seats.map((k) => (person(S, k) ? 'normal' : bots[b++ % 3])) };
+  busy = true; theirs = false; rushing = false; S.mini = g; renderActs();
+  const live = mgLive = { round: g.round, got: {}, away: {}, t0: Date.now() }, gone = () => id !== runId || !S || mgLive !== live;
+  if (NET && NET.host) netBcast({ t: 'mini', S });
+  let base = null; const mineK = seats.filter((k) => isHuman(k)), score = {};
+  for (const k of mineK) { const r = await mgTurn(g, k, mineK.length > 1); if (gone()) return; if (!r) return; if (!base) base = r; score[k] = r.scores[seats.indexOf(k)]; }
+  if (NET && NET.host) {
+    const missing = () => seats.filter((k) => !isHuman(k) && person(S, k) && !live.away[k] && live.got[k] == null), end = live.t0 + (MG_CARD + MG_SECS + 14) * 1000; // card, ready-set-go, time, and at most 6 seconds for slow lines
+    if (missing().length) mgWaitCard('Waiting for the others to finish...');
+    while (missing().length && Date.now() < end) { await sleep(250); if (gone()) return; }
+    Object.assign(score, live.got);
+  }
+  if (!base) { try { base = mini().sim(gid, mgOpts(g, seats[0])); } catch (e) { base = { scores: seats.map(() => 0), order: seats.map((_, n) => n) }; } }
+  const scores = seats.map((k, n) => (score[k] != null ? score[k] : Math.round(Number(base.scores[n]) || 0))), order = base.order || seats.map((_, n) => n), rank = mgRank(scores, order), pr = mgPrizes(seats.length), win = seats.map(() => MG_LAST);
+  rank.forEach((n, j) => { if (scores[n] >= 0) win[n] = pr[j]; });
+  seats.forEach((k, n) => { S.players[k].cash += win[n]; }); // game money, small next to a rent
+  M.done = S.round; M.n++; M.tries = 0; delete S.mini; mgLive = null;
+  const ev = [{ t: 'mini', id: gid, seats, scores, rank, win }];
+  if (modal.classList.contains('show')) closeModal();
+  try { if (NET && NET.host) netBcast({ t: 'ev', ev, S }); await play(ev); } finally {
+    if (id === runId && S) { busy = false; sync(); renderAll(); placeAll(); save(); next(); if (NET && NET.host) setTimeout(netDrain, 0); }
+  }
+}
+// The podium, then the prize money flies in. e: {id, seats, scores, rank, win}
+async function miniShow(e) {
+  const me = e.seats.findIndex((k) => isHuman(k)), one = e.seats.filter((k) => isHuman(k)).length === 1, first = S.players[e.seats[e.rank[0]]], info = mini() ? mgInfo(e.id) : { name: 'Mini game' };
+  const list = e.seats.map((k, n) => ({ name: S.players[k].name, token: S.players[k].token, color: S.players[k].color, score: e.scores[n] })), pr = e.rank.map((n) => e.win[n]), won = one && e.rank[0] === me;
+  feed('Won ' + info.name + ', +' + fmt(e.win[e.rank[0]]), e.seats[e.rank[0]]); track('mini-podium', 'Mini game finished'); soft(false);
+  await new Promise((res) => {
+    let done = false; const fin = () => { if (done) return; done = true; if ($('.mgR', modal)) closeModal(); res(); };
+    openModal(`<div class="sheet mgR done"><h2>${esc(H.say(first.name, 'win'))}!<small>${mgSub(e.id, info.name)}</small></h2>${mgPod(e.id, list, e.rank, pr)}<div class="row foot"><button class="big" id="ok">Back to the board</button></div></div>`, (m) => { $('#ok', m).onclick = () => { Snd.click(); fin(); }; });
+    if (G3) look3('over');
+    if (won || (!one && isHuman(e.seats[e.rank[0]]))) { Snd.huat(); FX.burst(innerWidth / 2, innerHeight * 0.35, 46, 'confetti'); } else Snd.good();
+    if (NET) setTimeout(fin, 7000);
+  });
+  if (!S) return;
+  e.seats.forEach((k, n) => { disp.cash[k] = S.players[k].cash; floatText(k, '+' + fmt(e.win[n]), '#1f7a45'); if (G3) c3('pay', null, k, Math.max(4, Math.round(e.win[n] / 40))); if (G3) face(k, e.rank[0] === n ? 'win' : 'happy'); });
+  renderPlayers(); Snd.coins(); await W(900);
+}
+// A friend's phone: same card, same course, and only the score goes back to the host.
+async function miniGuest() {
+  const g = S.mini, k = NET.me, id = runId; clearTimeout(botTimer); busy = true; theirs = false; clearTags(); recapClose(); if (modal.classList.contains('show')) closeModal(); renderActs();
+  const live = mgLive = { round: g.round, guest: true }, gone = () => id !== runId || !S || mgLive !== live;
+  if (!g.seats.includes(k) || !mini()) { mgWaitCard('The others are playing. Back in a moment.'); if (g.seats.includes(k)) netSend({ t: 'score', round: g.round, n: -1 }); return; }
+  let sent = false; const send = (n) => { if (sent || gone()) return; sent = true; netSend({ t: 'score', round: g.round, n }); };
+  const r = await mgTurn(g, k, false, send); if (gone() || !r) return;
+  send(r.scores[g.seats.indexOf(k)]); mgWaitCard('Waiting for the others to finish...');
+}
+// The host has moved on (or left): put everything away.
+function miniAbort() { const l = mgLive; if (!l) return; mgLive = null; if (l.stop) l.stop(); if (mgOn && mini()) mini().stop(); if (modal.classList.contains('show')) closeModal(); }
+function miniScore(k, m) { const l = mgLive; if (!l || l.guest || m.round !== l.round || l.got[k] != null) return; const n = Number(m.n); l.got[k] = Number.isFinite(n) ? Math.max(-1, Math.min(9999, Math.round(n))) : -1; }
+// The page on the home screen: quick play for two minutes, and your best scores.
+function miniPage() {
+  const M = mini(); if (!M) return;
+  const me = { token: myToken(), color: COLORS[0] }, best = mgBest(); let offs = [];
+  const end = () => { offs.forEach((f) => { try { f(); } catch (e) { /* gone already */ } }); offs = []; };
+  soft(true);
+  openModal(`<div class="sheet mgS"><h2>Mini games</h2><div class="mgL">${M.list().map((g) => `<div class="mgC"><div class="mgD" data-d="${g.id}"></div><div class="mgT"><b>${esc(g.name)}</b><small>${esc(g.how)}</small><span class="mgB">${best[g.id] ? Art.ui('star') + 'Best: ' + mgSay(g.id, best[g.id]) : 'Not played yet'}</span></div><button class="big" data-g="${g.id}" aria-label="Play ${esc(g.name)}">Play</button></div>`).join('')}</div></div>`, (m) => {
+    modalCancel = () => { end(); if (redrawHome) redrawHome(); };
+    m.querySelectorAll('[data-d]').forEach((d) => { try { offs.push(M.demo(d.dataset.d, d, me)); } catch (e) { /* a card without a picture still works */ } });
+    m.querySelectorAll('[data-g]').forEach((b) => b.onclick = () => { Snd.click(); end(); closeModal(); miniQuick(b.dataset.g); });
+  });
+}
+const seatTokens = () => { const my = myToken(), used = (prefs.seats || DEF).filter((x) => x.kind === 'bot').map((x) => x.token); return [...new Set([my, ...used, 0, 1, 2, 3, 4, 5, 6, 7])].slice(0, 4); };
+async function miniQuick(id) {
+  if (!G3) { toast('Getting the city ready...'); if (!(await load3())) { toast('Mini games need the 3D city, and this phone can’t show it right now.'); miniPage(); return; } }
+  if (!bodyC.contains('home')) return; // started a board game in the meantime
+  const e = looks().eq, toks = seatTokens(), names = ['You', 'Ah Beng', 'Auntie Mei', 'Uncle Lim'], lv = ['normal', ...mgLevels(id)];
+  const list = names.map((name, k) => ({ name, token: toks[k], color: COLORS[k], outfit: k ? 'none' : e.outfit, human: !k, level: lv[k] }));
+  track('mini-' + id, 'Mini game played');
+  const r = await mgPlay(id, { players: list, me: 0, seed: 1 + Math.floor(Math.random() * 1e9) }); if (!bodyC.contains('home')) return;
+  if (!r || r.skipped) { miniPage(); return; }
+  if (!r.drawn) { toast('Mini games need the 3D city, and this phone can’t show it right now.'); miniPage(); return; }
+  const ranks = mgRank(r.scores, r.order), mine = r.scores[0], had = mgBest()[id] || 0, won = ranks[0] === 0, rec = mgKeep(id, mine, won);
+  list.forEach((p, k) => { p.score = r.scores[k]; }); soft(true);
+  openModal(`<div class="sheet mgR done"><h2>${won ? esc(H.say('You', 'win')) + '!' : ranks[0] > 0 ? esc(list[ranks[0]].name) + ' wins' : ''}<small>${mgSub(id, mgInfo(id).name)}</small></h2><div class="mgN"><b>${mgSay(id, mine)}</b><span class="${rec ? 'new' : ''}">${rec ? (had ? 'New best! Before: ' + mgSay(id, had) : 'Your first score. Beat it!') : had ? 'Your best: ' + mgSay(id, had) : 'Not this time. Go again?'}</span></div>${mgPod(id, list, ranks)}<div class="row foot"><button class="alt" id="mgOk">Done</button><button class="big" id="mgAgain" style="flex-grow:2">Again</button></div></div>`, (m) => {
+    modalCancel = miniPage; $('#mgOk', m).onclick = () => { Snd.click(); closeModal(); miniPage(); }; $('#mgAgain', m).onclick = () => { Snd.click(); closeModal(); miniQuick(id); };
+    if (rec || won) { Snd.huat(); FX.burst(innerWidth / 2, innerHeight * 0.35, 46, 'confetti'); } else Snd.good();
+  });
+}
 // ---------------- Daily challenge ----------------
 const DAILY = 'huat.daily.v1';
 function todayKey() { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 function dailyBest() { const b = store.get(DAILY) || {}; return b[todayKey()] || 0; }
-function dailyLine() { const b = dailyBest(); return 'Same board for everyone today. Quick game vs 3 bots.' + (b ? ' Your best today: ' + fmt(b) + '.' : ''); }
+function dailySheet(go) {
+  const b = dailyBest(), z = streak(dailyDays()); soft(true);
+  openModal(`<div class="cardbox daily"><div class="med">${Art.ui('daily')}</div><h3>Daily challenge</h3><p>Same board for everyone today. Quick game vs 3 bots.</p><div class="bigSt">${stampsHTML(z.n, z.done)}</div><p class="stl">${z.done ? 'Stamped for today.' : 'Finish a game today to get your stamp.'} Miss a day? No problem, one a week is on us.</p>${b ? `<p class="odds">Your best today: ${fmt(b)}</p>` : ''}<div class="row"><button class="big" id="dGo">${b ? 'Beat it' : 'Play'}</button></div></div>`, (m) => { $('#dGo', m).onclick = () => { closeModal(); go(); }; });
+}
 function startDaily(seats) {
   const key = todayKey(), seed = +key.replace(/-/g, '');
   const me = seats.find((x) => x.kind === 'human') || seats[0];
@@ -1871,12 +2893,12 @@ function startDaily(seats) {
   for (let n = 0, x = seed; bots.length < 3; n++) { x = (x * 48271) % 2147483647; const t = pool[x % pool.length]; if (!bots.includes(t)) bots.push(t); }
   const cfg = {
     players: [{ name: (me.name || '').trim() || 'You', kind: 'human', token: me.token, color: COLORS[0] }].concat(bots.map((t, k) => ({ name: names[k], kind: 'bot', token: t, color: COLORS[k + 1] }))),
-    maxRounds: 10, botStyle: 'kiasu', ballot: true, auctions: true, powers: true, chaos: (seed % 7) === 0, daily: key,
+    maxRounds: 10, botStyle: 'kiasu', ballot: true, auctions: true, powers: true, chaos: (seed % 7) === 0, daily: key, luck: prefs.luck !== false,
   };
   lastCfg = cfg; FEED = []; TIPS_SEEN = new Set();
   S = H.newGame(cfg, seed);
   track('start-daily', 'Daily challenge');
-  $('#setup').style.display = 'none';
+  leaveHome();
   begin();
 }
 function dailyResult() {
@@ -1884,14 +2906,14 @@ function dailyResult() {
   const me = S.players.findIndex((p) => p.kind === 'human'); if (me < 0) return '';
   const score = S.players[me].out ? 0 : H.netWorth(S, me);
   const all = store.get(DAILY) || {}, prev = all[S.daily] || 0;
-  if (!S.dailySaved) { S.dailySaved = true; if (score > prev) { all[S.daily] = score; store.set(DAILY, all); } }
+  if (!S.dailySaved) { S.dailySaved = true; if (score > prev) { all[S.daily] = score; store.set(DAILY, all); } stampToday(); const L = looks(); L.stats.best = Math.max(L.stats.best, score); saveLooks(); }
   const best = Math.max(prev, score);
-  return `<div class="dailyRes"><b>Daily challenge score: ${fmt(score)}</b><small>${score > prev && prev ? 'New best today! Old best ' + fmt(prev) + '.' : score >= best ? 'Your best today.' : 'Your best today: ' + fmt(best) + '.'} A new board comes tomorrow.</small></div>`;
+  return `<div class="dailyRes"><b>Daily challenge score: ${fmt(score)}</b><small>${score > prev && prev ? 'New best today! Old best ' + fmt(prev) + '.' : score >= best ? 'Your best today.' : 'Your best today: ' + fmt(best) + '.'} A new board comes tomorrow.</small>${(() => { const z = streak(dailyDays()); return stampsHTML(z.n, z.done); })()}</div>`;
 }
 
 // Anonymous play counts (GoatCounter, no cookies, no names). Only on the GitHub site.
 const STATS_ON = /(^|\.)github\.io$/.test(location.hostname) && !/[?&]nostats=1/.test(location.search);
-const APP_VER = '2.3.1';
+const APP_VER = '3.0.0';
 if (STATS_ON) {
   const g = document.createElement('script');
   g.async = true; g.src = 'https://gc.zgo.at/count.js';
@@ -1932,31 +2954,40 @@ function gameKind(cfg) {
 }
 function startGame(cfg) {
   lastCfg = cfg; FEED = []; TIPS_SEEN = new Set();
-  S = H.newGame(cfg);
+  S = H.newGame(cfg); if (cfg.trial) S.trial = cfg.trial; mgSetup(S, cfg.minis);
   track('start-' + gameKind(cfg), 'Game started');
-  $('#setup').style.display = 'none';
-  if (!prefs.tut && cfg.players.some((p) => p.kind === 'human')) { buildBoard(); renderAll(); placeAll(); showHowTo(begin); }
+  leaveHome();
+  if (!prefs.tut && cfg.players.some((p) => p.kind === 'human')) { sync(); if (G3) enter3(); buildBoard(); if (G3) look3('follow', { k: S.turn }); else { renderAll(); placeAll(); } showHowTo(begin); }
   else begin();
 }
 function begin() {
+  runId++; busy = false; rushing = false; [...naps].forEach((x) => x.end()); miniAbort(); if (S && S.mini && (!NET || NET.host)) delete S.mini;
+  bodyC.remove('ended');
+  // Tapped Play before the city was ready: give it a moment, then start with whatever there is.
+  if (state3 === 'loading' && !begin.waited) {
+    begin.waited = true; bodyC.add('home'); const v = $('#veil'); v.innerHTML = Art.ui('die') + 'Building Singapore...'; v.classList.add('on');
+    Promise.race([load3(), sleep(9000)]).then(() => { v.classList.remove('on'); bodyC.remove('home'); if (S) begin(); }); return;
+  }
   Object.assign(CITY, { sig: '', lvl: {}, hold: false, towers: {} }); BUILT.clear();
-  sync();
+  S.players.forEach((p) => { if (OLD_COLORS[p.color]) p.color = OLD_COLORS[p.color]; });
+  sync(); fastNow = false; recapClose();
+  if (G3) enter3();
   buildBoard();
-  renderAll(); placeAll();
+  if (G3) rest3(); else { renderAll(); placeAll(); }
   if (S.ballot && !S.turns && !S.ballotShown) { S.ballotShown = true; save(); ballotSheet(begin); return; }
   if (S.powers && !S.turns && !S.metShown) { S.metShown = true; save(); meetSheet(begin); return; }
   if (!S.turns && S.phase === 'roll' && !S.dice[0]) msg(isHuman(S.turn) ? 'Tap Roll to start!' : S.players[S.turn].name + ' starts.');
-  if (!lastCfg) lastCfg = { players: S.players.map((p) => ({ name: p.name, kind: p.kind, token: p.token, color: p.color })), maxRounds: S.maxRounds, steady: S.steady, botStyle: S.botStyle, ballot: !!S.ballot, auctions: !!S.auctions, powers: !!S.powers, chaos: !!S.chaos, luck: !!S.luck, daily: S.daily || null };
+  if (!lastCfg) lastCfg = { players: S.players.map((p) => ({ name: p.name, kind: p.kind, token: p.token, color: p.color })), maxRounds: S.maxRounds, steady: S.steady, botStyle: S.botStyle, ballot: !!S.ballot, auctions: !!S.auctions, powers: !!S.powers, chaos: !!S.chaos, luck: !!S.luck, minis: !!S.minis, daily: S.daily || null };
   next();
 }
 
 // 2.3.1: who is playing which character, and what each power does, shown once at the start.
 function meetSheet(done) {
   soft(false);
-  const me = S.players.findIndex((p) => isHuman(p.id));
+  const me = S.players.findIndex((p) => isHuman(p.id)); if (G3 && me >= 0) { look3('close', { k: me }); c3('faceCam', me); c3('mood', me, 'happy'); }
   const rows = S.players.map((p, k) => { const t = Art.TOKENS[p.token], w = H.POWERS[p.token]; return `<div class="li" style="border-left-color:${p.color}"><div class="tk">${Art.token(p.token)}</div><div class="t"><b>${esc(p.name)} <span class="hintc">· ${esc(t.name)}</span></b><small><b>${esc(w.name)}:</b> ${esc(w.text)}</small></div></div>`; }).join('');
   const mine = me >= 0 && humans() === 1 ? `<p class="sub">You are <b>${esc(Art.TOKENS[S.players[me].token].name)}</b>. Every character has a power. Tap any player card during the game to see theirs again.</p>` : '<p class="sub">Every character has a power. Tap any player card during the game to see theirs again.</p>';
-  openModal(`<div class="sheet ballot meet"><h2>Who's playing</h2>${mine}<div class="list">${rows}</div><div class="row"><button class="big" id="ok">Let's go</button></div></div>`, (m) => {
+  openModal(`<div class="sheet ballot meet half"><h2>Who's playing</h2>${mine}<div class="list">${rows}</div><div class="row foot"><button class="big" id="ok">Let's go</button></div></div>`, (m) => {
     Snd.click();
     $('#ok', m).onclick = () => { closeModal(); done(); };
   });
@@ -1965,8 +2996,8 @@ function meetSheet(done) {
 function ballotSheet(done) {
   soft(false);
   const rows = S.players.map((p, k) => `<div class="li" style="border-left-color:${p.color}"><div class="tk">${Art.token(p.token)}</div><div class="t"><b>${esc(p.name)}</b><small>${(S.ballot[k] || []).map((i) => esc(H.SQ[i].name)).join(' + ')}</small></div></div>`).join('');
-  openModal(`<div class="sheet ballot"><h2>BTO Ballot results!</h2><p class="sub">Everyone's ballot kena. You each got 2 homes, paid from your starting money. Trade to complete a set!</p><div class="list">${rows}</div><div class="row"><button class="big" id="ok">Huat, let's go</button></div></div>`, (m) => {
-    Snd.huat(); FX.burst(innerWidth / 2, innerHeight / 3, 50, 'confetti');
+  openModal(`<div class="sheet ballot half"><h2>BTO Ballot results!</h2><p class="sub">Everyone's ballot kena. You each got 2 homes, paid from your starting money. Trade to complete a set!</p><div class="list">${rows}</div><div class="row foot"><button class="big" id="ok">Huat, let's go</button></div></div>`, (m) => {
+    Snd.huat(); FX.burst(innerWidth / 2, innerHeight / 3, 50, 'confetti'); if (G3) look3('over');
     S.ballot.flat().forEach((i, n) => setTimeout(() => pulse(i), n * 90));
     $('#ok', m).onclick = () => { closeModal(); done(); };
   });
@@ -1976,7 +3007,7 @@ function gambleSheet() {
   if (!S || S.phase !== 'gamble' || !S.gamble || modal.classList.contains('show')) return;
   const g = S.gamble, c = H.KOPI[g.idx], pl = S.players[g.p];
   soft(true); modalOpt({ need: 'Tap See the lobang' });
-  openModal(`<div class="cardbox kopi lobang">${Art.svg(Art.ICON.kopi())}<h3>${esc(c.title)}</h3><p>${humans() > 1 ? '<b>' + esc(pl.name) + ':</b> ' : ''}${esc(c.text)}</p><p class="odds">Cost ${fmt(g.cost)}${g.half ? ' (half price, Kopitiam Insider)' : ''} · Win ${fmt(g.prize)} · Cash ${fmt(pl.cash)}</p><div class="row"><button class="big" id="yes">${esc(c.yes)}</button><button class="alt" id="no">${esc(c.no)}</button></div></div>`, (m) => {
+  openModal(`<div class="cardbox kopi lobang">${Art.svg(Art.ICON.kopi())}<h3>${esc(c.title)}</h3><p>${humans() > 1 ? '<b>' + esc(pl.name) + ':</b> ' : ''}${esc(c.text)}</p><div class="odd3"><span>Cost<b>${fmt(g.cost)}</b></span><span>Win<b>${fmt(g.prize)}</b></span><span>You have<b>${fmt(pl.cash)}</b></span></div>${g.half ? '<p class="odds">Half price: Kopitiam Insider</p>' : ''}<div class="row"><button class="alt" id="no">${esc(c.no)}</button><button class="big" id="yes">${esc(c.yes)}</button></div></div>`, (m) => {
     $('#yes', m).onclick = () => { closeModal(); act(H.gamble, true); };
     $('#no', m).onclick = () => { closeModal(); act(H.gamble, false); };
   });
@@ -1990,22 +3021,22 @@ async function botGambleShow(e) {
 }
 
 // ---------------- Auctions ----------------
+const aucHead = (who) => `<h2>Auction: ${esc(H.SQ[S.auc.i].name)}<small>${who ? esc(who) + "'s turn" : 'List price ' + fmt(H.SQ[S.auc.i].price) + '. Highest bid wins the place.'}</small></h2>`;
 function aucBody(note) {
   const a = S.auc; if (!a) return '';
   const q = H.SQ[a.i];
   const lead = a.lead >= 0 ? S.players[a.lead] : null;
-  return `<div class="aucHead"><div class="pic">${Art.sqIcon(q, H)}</div><div><h2>${esc(q.name)}</h2><small>List price ${fmt(q.price)}</small></div></div>
-    <div class="aucBid"><small>Top bid</small><b>${a.bid ? fmt(a.bid) : 'No bids yet'}</b>${lead ? `<span class="lead" style="--pc:${lead.color}">${Art.token(lead.token)}${esc(lead.name)}</span>` : ''}</div>
+  return `<div class="aucBid"><small>${a.bid ? 'Top bid' : 'List price ' + fmt(q.price)}</small><b${a.bid ? '' : ' class="none"'}>${a.bid ? fmt(a.bid) : 'No bids yet'}</b>${lead ? `<span class="lead" style="--pc:${lead.color}">${Art.token(lead.token)}${esc(nick(lead.name))}</span>` : ''}</div>
     <div class="aucWho">${a.in.map((p) => `<span class="${p === a.in[a.at] ? 'now' : ''}" style="--pc:${S.players[p].color}">${Art.token(S.players[p].token)}</span>`).join('')}</div>${note || ''}`;
 }
 let aucHidden = -1;
 function aucShow() {
   if (!S || !S.auc) return;
   const box = $('.aucSheet', modal);
-  if (box && box.dataset.live === '1') { box.innerHTML = '<div class="aucLive">' + aucBody() + '</div>'; box.dataset.live = '1'; return; }
+  if (box && box.dataset.live === '1') { const x = $('.mX', box); box.innerHTML = aucHead() + '<div class="aucLive">' + aucBody() + '</div>'; if (x) box.prepend(x); return; }
   if (modal.classList.contains('show') || aucHidden === S.auc.i) return;
   soft(true);
-  openModal(`<div class="sheet aucSheet" data-live="1"><div class="aucLive">${aucBody()}</div></div>`);
+  openModal(`<div class="sheet aucSheet" data-live="1">${aucHead()}<div class="aucLive">${aucBody()}</div></div>`);
   modalCancel = () => { aucHidden = S && S.auc ? S.auc.i : -1; };
 }
 function aucClose() { aucHidden = -1; const box = $('.aucSheet', modal); if (box) closeModal(); }
@@ -2015,10 +3046,10 @@ function auctionSheet() {
   if (!isHuman(k)) return;
   const live = $('.aucSheet', modal); if (live) closeModal();
   if (modal.classList.contains('show')) return;
-  const can = (x) => pl.cash >= a.bid + x;
+  const can = (x) => pl.cash >= a.bid + x; if (G3) look3('tile', { i: a.i });
   soft(true); modalOpt({ need: 'Tap Open auction' });
-  openModal(`<div class="sheet aucSheet"><h3 class="aucTitle">Auction${humans() > 1 ? ' · ' + esc(pl.name) + "'s turn" : ''}</h3>${aucBody(`<p class="aucCash">You have ${fmt(pl.cash)}</p>`)}
-    <div class="row aucBtns"><button class="go" id="a1"${can(H.AUC_STEP) ? '' : ' disabled'}>Bid ${fmt(a.bid + H.AUC_STEP)}</button><button class="go" id="a5"${can(500) ? '' : ' disabled'}>Bid ${fmt(a.bid + 500)}</button><button class="alt" id="aout">Drop out</button></div></div>`, (m) => {
+  openModal(`<div class="sheet aucSheet">${aucHead(humans() > 1 ? pl.name : '')}${aucBody(`<p class="aucCash">You have ${fmt(pl.cash)}</p>`)}
+    <div class="row aucBtns"><button class="alt" id="aout">Drop out</button><button class="go" id="a1"${can(H.AUC_STEP) ? '' : ' disabled'}>Bid ${fmt(a.bid + H.AUC_STEP)}</button><button class="go" id="a5"${can(500) ? '' : ' disabled'}>Bid ${fmt(a.bid + 500)}</button></div></div>`, (m) => {
     $('#a1', m).onclick = () => { Snd.click(); closeModal(); act(H.aucBid, H.AUC_STEP); };
     $('#a5', m).onclick = () => { Snd.click(); closeModal(); act(H.aucBid, 500); };
     $('#aout', m).onclick = () => { Snd.click(); closeModal(); act(H.aucBid, 0); };
@@ -2030,8 +3061,8 @@ function stallSheet() {
   if (!S || S.phase !== 'stall' || !isHuman(S.turn) || modal.classList.contains('show')) return;
   const pl = S.players[S.turn], can = pl.cash >= H.GRAB;
   soft(true); modalOpt({ need: 'Tap Grab or Wait below' });
-  openModal(`<div class="cardbox stallbox"><div class="bigemo">\u{1F687}</div><h3>MRT breakdown again?!</h3><p>${humans() > 1 ? '<b>' + esc(pl.name) + ':</b> ' : ''}The train is stuck. What do you do?</p>
-    <div class="row"><button class="go" id="sg"${can ? '' : ' disabled'}>\u{1F695} Take a Grab<small>Pay ${fmt(H.GRAB)} and roll as usual</small></button><button class="alt" id="sw">\u{1F687} Wait for the train<small>No move, get ${fmt(H.WAIT_PAY)}</small></button></div>${can ? '' : '<p class="hintc">Not enough cash for a Grab.</p>'}</div>`, (m) => {
+  openModal(`<div class="cardbox stallbox"><div class="med">${Art.ui('train')}</div><h3>MRT breakdown again?!</h3><p>${humans() > 1 ? '<b>' + esc(pl.name) + ':</b> ' : ''}The train is stuck. What do you do?</p>
+    <div class="row"><button class="go" id="sg"${can ? '' : ' disabled'}>${Art.ui('taxi')}Take a Grab<small>Pay ${fmt(H.GRAB)} and roll as usual</small></button><button class="alt" id="sw">${Art.ui('timer')}Wait for the train<small>No move, get ${fmt(H.WAIT_PAY)}</small></button></div>${can ? '' : '<p class="hintc">Not enough cash for a Grab.</p>'}</div>`, (m) => {
     $('#sg', m).onclick = () => { closeModal(); act(H.stallChoice, true); };
     $('#sw', m).onclick = () => { closeModal(); act(H.stallChoice, false); };
   });
@@ -2044,13 +3075,14 @@ function coeSheet() {
   const k = H.coeBidder(S), pl = S.players[k];
   if (!isHuman(k) || modal.classList.contains('show')) return;
   const cap = Math.max(0, Math.min(H.COE_MAX, Math.floor(pl.cash / H.COE_STEP) * H.COE_STEP));
+  if (G3) look3('over');
   const ask = () => {
     let v = Math.min(cap, Math.round(cap * 0.2 / H.COE_STEP) * H.COE_STEP);
     soft(true); modalOpt({ need: 'Tap Place secret bid' });
-    openModal(`<div class="sheet coeSheet"><h3>COE bidding war${humans() > 1 ? ' \u00b7 ' + esc(pl.name) : ''}</h3><p>Bid in secret. The top bid pays and wins a COE bonus: <b>${fmt(H.COE_BONUS)} extra at each of their next ${H.COE_PRIZE} Paydays</b>. Everyone else pays nothing.</p>
+    openModal(`<div class="sheet coeSheet"><h2>COE bidding war${humans() > 1 ? '<small>' + esc(pl.name) + '</small>' : ''}</h2><p>Bid in secret. The top bid pays and wins a COE bonus: <b>${fmt(H.COE_BONUS)} extra at each of their next ${H.COE_PRIZE} Paydays</b>. Everyone else pays nothing.</p>
       <div class="coeAmt" id="cv">${fmt(v)}</div><input type="range" id="cr" min="0" max="${cap}" step="${H.COE_STEP}" value="${v}" aria-label="Your bid"${cap ? '' : ' disabled'}>
       <p class="hintc">You have ${fmt(pl.cash)}. Most you can bid: ${fmt(cap)}.</p>
-      <div class="row"><button class="big" id="cb">Seal bid</button><button class="alt" id="coePass">Pass (bid $0)</button></div></div>`, (m) => {
+      <div class="row"><button class="alt" id="coePass">Pass (bid $0)</button><button class="big" id="cb" style="flex-grow:2">Seal bid</button></div></div>`, (m) => {
       const r = $('#cr', m), cv = $('#cv', m);
       r.oninput = () => { v = +r.value; cv.textContent = fmt(v); };
       $('#cb', m).onclick = () => { Snd.stamp(); closeModal(); act(H.coeBid, v); };
@@ -2059,7 +3091,7 @@ function coeSheet() {
   };
   if (humans() > 1 && !NET && coeShown !== k) {
     coeShown = k; soft(false);
-    openModal(`<div class="cardbox passbox"><div class="bigemo">\u{1F648}</div><h3>Pass the phone to ${esc(pl.name)}</h3><p>COE bids are secret. Everyone else, look away!</p><div class="row"><button class="go" id="pr">I'm ${esc(pl.name)}, show me</button></div></div>`, (m) => { $('#pr', m).onclick = () => { closeModal(); ask(); }; });
+    openModal(`<div class="cardbox passbox"><div class="med">${Art.ui('eyeoff')}</div><h3>Pass the phone to ${esc(pl.name)}</h3><p>COE bids are secret. Everyone else, look away!</p><div class="row"><button class="go" id="pr">I'm ${esc(pl.name)}, show me</button></div></div>`, (m) => { $('#pr', m).onclick = () => { closeModal(); ask(); }; });
     return;
   }
   ask();
@@ -2070,15 +3102,15 @@ async function coeReveal(e) {
   soft(true);
   openModal(`<div class="cardbox coeReveal"><h3>COE results</h3><div class="coeCount" id="cc">3</div><div class="coeRows">${rows.map((b) => `<div class="coeRow${b.p === e.winner ? ' win' : ''}" style="--c:${S.players[b.p].color}"><span class="tk">${Art.token(S.players[b.p].token)}</span><b>${esc(S.players[b.p].name)}</b><span class="amt">${fmt(b.amt)}</span></div>`).join('')}</div><p class="coeWin"></p><div class="row"><button class="go" id="ok">Ok</button></div></div>`);
   const m = modal, cc = $('#cc', m);
-  for (const n of ['3', '2', '1']) { if (cc) cc.textContent = n; Snd.click(); await W(520); }
+  for (const n of ['3', '2', '1']) { if (cc) cc.textContent = n; Snd.click(); await W(G3 ? 400 : 520); }
   if (cc) cc.remove();
   const rs = m.querySelectorAll('.coeRow');
   for (let j = rs.length - 1; j >= 0; j--) { rs[j].classList.add('show'); Snd.coin(); await W(380); }
   const wn = $('.coeWin', m);
   if (e.winner >= 0) {
     if (wn) wn.textContent = (e.tie ? 'Tie! Lucky draw goes to ' : '') + H.say(S.players[e.winner].name, 'pay') + ' ' + fmt(e.amt) + ' and gets ' + fmt(H.COE_BONUS) + ' extra at the next ' + e.prize + ' Paydays!';
-    Snd.huat(); FX.burst(innerWidth / 2, innerHeight / 2, 24, 'coin'); face(e.winner, '🤑');
-    S.players.forEach((o, j) => { if (j !== e.winner && !o.out && e.bids.some((b) => b.p === j && b.amt > 0)) face(j, '😭'); });
+    Snd.huat(); FX.burst(innerWidth / 2, innerHeight / 2, 24, 'coin'); face(e.winner, 'money');
+    S.players.forEach((o, j) => { if (j !== e.winner && !o.out && e.bids.some((b) => b.p === j && b.amt > 0)) face(j, 'cry'); });
     feed('Won the COE war for ' + fmt(e.amt), e.winner);
     if (!isHuman(e.winner)) botSay(e.winner, 'huat', true);
     if (isHuman(e.winner)) tip('coe', 'Your COE pays you ' + fmt(H.COE_BONUS) + ' extra at each of your next ' + H.COE_PRIZE + ' Paydays.');
@@ -2087,12 +3119,15 @@ async function coeReveal(e) {
 }
 
 // ---------------- Faces ----------------
+const FACE3 = { win: 'happy', money: 'happy', laugh: 'happy', happy: 'happy', phew: 'happy', smug: 'smug', think: 'neutral', cry: 'cry', sad: 'cry', dead: 'cry', shock: 'shock', angry: 'shock' };
+const MOOD3 = { win: 'win', money: 'happy', laugh: 'happy', happy: 'happy', phew: 'happy', smug: 'smug', think: 'smug', cry: 'sad', sad: 'sad', dead: 'sad', shock: 'shock', angry: 'shock' };
 function face(k, mood) {
   if (k == null || k < 0 || !S || !S.players[k] || S.players[k].out) return;
+  if (G3) { c3('mood', k, MOOD3[mood] || 'happy'); c3('face', k, FACE3[mood] || 'happy', 2200); }
   [$('#t' + k), $('#pl' + k + ' .tk')].forEach((host) => {
     if (!host) return;
     const old = host.querySelector('.face'); if (old) old.remove();
-    const f = document.createElement('span'); f.className = 'face'; f.textContent = mood; f.setAttribute('aria-hidden', 'true');
+    const f = document.createElement('span'); f.className = 'face'; f.innerHTML = Art.face(mood); f.setAttribute('aria-hidden', 'true');
     host.appendChild(f); setTimeout(() => f.remove(), 1700);
   });
 }
@@ -2137,12 +3172,13 @@ async function botChoiceShow(e) {
 }
 
 // ---------------- Sabotage ----------------
+const SAB_IC = { complain: 'letter', mrt: 'train', iras: 'receipt', father: 'coin', slipper: 'shield', reverse: 'swap' };
 function sabSheet() {
   const k = S.turn, pl = S.players[k];
   if (!H.canSab(S) || !(pl.sabs || []).length) return;
   const others = S.players.map((p, j) => j).filter((j) => j !== k && !S.players[j].out);
   soft(true);
-  openModal(`<div class="sheet sabSheet"><h2>Sabotage</h2><p><small>You can hold 2. Mother's Slipper works by itself when someone hits you.</small></p>${pl.sabs.map((key, n) => { const c = H.SABS[key]; return `<div class="sabCard"><b>${esc(c.name)}</b><p>${esc(c.text)}</p>${c.passive ? '<small>Ready to block</small>' : c.target ? `<div class="row">${others.map((j) => `<button data-n="${n}" data-to="${j}" style="border-color:${S.players[j].color}">${esc(S.players[j].name)}</button>`).join('')}</div>` : `<button class="go" data-n="${n}">Play it</button>`}</div>`; }).join('')}<div class="row"><button class="alt" id="x">Close</button></div></div>`, (m) => {
+  openModal(`<div class="sheet sabSheet"><h2>Sabotage</h2><p><small>You can hold 2. Mother's Slipper works by itself when someone hits you.</small></p>${pl.sabs.map((key, n) => { const c = H.SABS[key]; return `<div class="sabCard">${Art.ui(SAB_IC[key] || 'bomb')}<b>${esc(c.name)}</b><p>${esc(c.text)}</p>${c.passive ? `<small class="ok1">${Art.ui('check')}Ready to block</small>` : c.target ? `<div class="row">${others.map((j) => `<button data-n="${n}" data-to="${j}"><span class="tk">${Art.token(S.players[j].token)}</span>${esc(nick(S.players[j].name))}</button>`).join('')}</div>` : `<button class="go" data-n="${n}">Play it</button>`}</div>`; }).join('')}<div class="row"><button class="alt" id="x">Close</button></div></div>`, (m) => {
     $('#x', m).onclick = closeModal;
     m.querySelectorAll('[data-n]').forEach((b) => b.onclick = () => { closeModal(); act(H.useSab, +b.dataset.n, b.dataset.to != null ? +b.dataset.to : undefined); });
   });
@@ -2180,19 +3216,21 @@ function luckSheet() {
   const kind = H.kindness(S, p), winPct = Math.round(100 * Math.min(1, H.SPIN_PAYS.reduce((a, o) => a + o.odds, 0) * kind)), kindTxt = 'Your chance of a cash win: ' + winPct + '%' + (kind > 1 ? ', better because you are last.' : kind < 1 ? ', lower because you are leading.' : '.');
   const why = pl.jail ? 'No jackpot machine in Tekong.' : n <= 0 ? 'No spins left. Pass Payday to get one.' : pl.cash < H.SPIN_BETS[0] ? 'Not enough cash to spin.' : '';
   soft(true);
-  openModal(`<div class="sheet luck"><div class="cab"><div class="cabT"><span>Jackpot</span><b class="led">${potSay()}</b></div>
+  openModal(`<div class="sheet luck" data-tab="${LUCK.tab || 'jack'}"><div class="tabs lt"><button data-lt="jack">Jackpot</button><button data-lt="four">4D pool</button></div><div class="cab"><div class="cabT"><span>Jackpot</span><b class="led">${potSay()}</b></div>
     ${reelsHTML(a.reels || [0, 0, 0])}
     <p class="cabM${a.bad ? ' bad' : a.msg ? ' good' : ''}" aria-live="polite">${esc(a.msg || 'Pot must drop by ' + fmt(H.POT_CAP))}</p>
     ${PAYS_HTML()}
-    <div class="bets" role="radiogroup" aria-label="Your bet">${H.SPIN_BETS.map((b) => `<button role="radio" data-bet="${b}" aria-checked="${b === LUCK.bet}"${b > pl.cash ? ' disabled' : ''}><b>${fmt(b)}</b><small>${H.potShare(b) >= 1 ? 'all' : H.potShare(b) >= 0.5 ? 'half' : 'a quarter'} of the pot</small></button>`).join('')}</div><small class="cabN">${kindTxt}</small>
+    ${prefs.spun ? '' : `<p class="new1">New here? Bet ${fmt(H.SPIN_BETS[0])} and see how. Game money only.</p>`}
+    <div class="bets" role="radiogroup" aria-label="Your bet">${H.SPIN_BETS.map((b) => `<button role="radio" data-bet="${b}" aria-checked="${b === LUCK.bet}"${b > pl.cash ? ' disabled' : ''}><b>${fmt(b)}</b><small>${H.potShare(b) >= 1 ? 'all' : H.potShare(b) >= 0.5 ? 'half' : 'a quarter'}<br>of the pot</small></button>`).join('')}</div><small class="cabN">${kindTxt}</small>
     <button class="big spinB" id="spin"${why ? ' disabled' : ''}>${why ? 'Spin' : 'Spin' + (n > 1 ? ' (' + n + ' left)' : '')}</button>${why ? `<small class="whyNot">${why}</small>` : ''}</div>
     <div class="four"><div class="fourH"><b>4D pool ${fmt(H.fourPool(S))}</b><span>${fourWhen()}</span></div>${tix != null
     ? `<div class="slip"><span>Your number</span><b>${esc(tix)}</b></div><small>Good luck. The closest number to the draw takes the pool.</small>`
-    : `<div class="fourIn"><input id="fnum" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" placeholder="0000" aria-label="Your 4D number" value="${esc(prefs.four || '')}"><button class="alt" id="qp">Quick pick</button><button class="big" id="b4"${pl.cash < H.FOUR_PRICE ? ' disabled' : ''}>Buy ${fmt(H.FOUR_PRICE)}</button></div>
+    : `<div class="fourIn"><input id="fnum" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" placeholder="0000" aria-label="Your 4D number" value="${esc(prefs.four || '')}"><button class="alt" id="qp">Quick pick</button><button class="go" id="b4"${pl.cash < H.FOUR_PRICE ? ' disabled' : ''}>Buy ${fmt(H.FOUR_PRICE)}</button></div>
       <small id="f4m">The pool grows with every ticket until the draw, and the bank adds ${fmt(H.FOUR_SEED)} to start each one. The closest number takes it all. If the bank's number is closer, it rolls over.</small>`}</div>
     <div class="row luckEnd"><button class="alt" id="x">Back to the board</button></div></div>`, (m) => {
+    m.querySelectorAll('[data-lt]').forEach((b) => b.onclick = () => { Snd.click(); LUCK.tab = b.dataset.lt; $('.luck', m).dataset.tab = LUCK.tab; insets3(); });
     m.querySelectorAll('[data-bet]').forEach((b) => b.onclick = () => { LUCK.bet = +b.dataset.bet; Snd.click(); m.querySelectorAll('[data-bet]').forEach((o) => o.setAttribute('aria-checked', String(o === b))); });
-    $('#spin', m).onclick = () => { if (busy || !H.canSpin(S)) return; const box = $('.luck', m); box.classList.add('spinning'); box.querySelectorAll('button,input').forEach((q) => { q.disabled = true; }); act(H.spin, LUCK.bet); };
+    $('#spin', m).onclick = () => { if (busy || !H.canSpin(S)) return; prefs.spun = 1; LUCK.tab = 'jack'; const box = $('.luck', m); box.classList.add('spinning'); box.querySelectorAll('button,input').forEach((q) => { q.disabled = true; }); act(H.spin, LUCK.bet); };
     $('#x', m).onclick = () => { closeModal(); };
     const f = $('#fnum', m); if (!f) return;
     f.oninput = () => { f.value = f.value.replace(/\D/g, '').slice(0, 4); };
@@ -2255,7 +3293,7 @@ async function spinShow(e) {
     if (led) led.textContent = fmt(e.potNow);
     const near = e.reels[0] === e.reels[1];
     LUCK.after = { reels: e.reels, bad: true, msg: near ? 'So close! ' + fmt(e.bet) + ' gone.' : SWAY[(S.turns + Math.round(e.bet / 200)) % SWAY.length] };
-    say(LUCK.after.msg, 'bad'); Snd.pay(); face(e.p, '😭'); feed('Lost ' + fmt(e.bet) + ' at the jackpot machine', e.p);
+    say(LUCK.after.msg, 'bad'); Snd.pay(); face(e.p, 'cry'); feed('Lost ' + fmt(e.bet) + ' at the jackpot machine', e.p);
     await Wread(700, 450);
   }
   renderPlayers();
@@ -2270,17 +3308,17 @@ async function spinMini(e) {
   }
   disp.pot = e.potNow; renderPot();
   feed(e.jackpot ? 'JACKPOT! The pot dropped: ' + fmt(e.win) : e.win ? 'Jackpot machine pays ' + fmt(e.win) : e.item ? 'Three kopi: a free Pick 1 of 2 roll' : 'Lost ' + fmt(e.bet) + ' at the jackpot machine', e.p);
-  if (e.jackpot) { miniOff(); banner('JACKPOT!', 'The pot dropped for ' + nm, 'huat', e.win); Snd.jackpot(); FX.fireworks(8); shake(); face(e.p, '🤑'); S.players.forEach((o, k) => { if (k !== e.p) face(k, '😱'); }); await Wread(2600, 1800); }
-  else { face(e.p, e.win || e.item ? '🤑' : '😭'); if (e.win) Snd.coins(); if (!quick) await W(620); }
+  if (e.jackpot) { miniOff(); face(e.p, 'win'); const sc = act3('jackpot', { k: e.p, amt: e.win }); if (sc) await W(800); banner('JACKPOT!', 'The pot dropped for ' + nm, 'huat', e.win); Snd.jackpot(); FX.fireworks(8); shake(); face(e.p, 'money'); S.players.forEach((o, k) => { if (k !== e.p) face(k, 'shock'); }); await Wread(2600, 1800); }
+  else { face(e.p, e.win || e.item ? 'money' : 'cry'); if (e.win) Snd.coins(); if (!quick) await W(620); }
   miniOff();
 }
 function miniBox(html) {
   miniOff();
-  const d = document.createElement('div'); d.id = 'mini'; d.innerHTML = html; d.setAttribute('aria-hidden', 'true');
-  const b = $('#mid').getBoundingClientRect(); d.style.left = b.left + b.width / 2 + 'px'; d.style.top = b.top + b.height * 0.5 + 'px';
+  const d = document.createElement('div'); d.id = 'spinS'; d.innerHTML = html; d.setAttribute('aria-hidden', 'true');
+  const b = G3 ? { left: 0, top: innerHeight * 0.16, width: innerWidth, height: innerHeight * 0.36 } : $('#mid').getBoundingClientRect(); d.style.left = b.left + b.width / 2 + 'px'; d.style.top = b.top + b.height * 0.5 + 'px';
   document.body.appendChild(d); return d;
 }
-function miniOff() { const d = $('#mini'); if (d) d.remove(); }
+function miniOff() { const d = $('#spinS'); if (d) d.remove(); }
 // Go big or go home
 const coinHTML = () => '<div class="flip" aria-hidden="true"><div class="flipIn"><span class="fH">HUAT</span><span class="fS">SWAY</span></div></div>';
 function bigSheet() {
@@ -2299,7 +3337,7 @@ async function flipShow(e) {
   const nm = S.players[e.p].name, mine = isHuman(e.p);
   if (!mine) {
     if (prefs.watch !== false) { const m = miniBox(`<span class="tk">${Art.token(S.players[e.p].token)}</span><b class="mt">Goes big...</b>`); await W(800); const t = $('.mt', m); if (t) { t.textContent = e.won ? 'HUAT! ' + fmt(e.win) : 'SWAY! Lost ' + fmt(e.win); t.className = 'mt ' + (e.won ? 'good' : 'bad'); } }
-    feed(e.won ? 'Went big and doubled to ' + fmt(e.win) : 'Went big and lost ' + fmt(e.win), e.p); face(e.p, e.won ? '🤑' : '😭');
+    feed(e.won ? 'Went big and doubled to ' + fmt(e.win) : 'Went big and lost ' + fmt(e.win), e.p); face(e.p, e.won ? 'money' : 'cry');
     if (e.won) Snd.good(); else Snd.pay();
     if (!e.won && e.potNow != null) { disp.pot = e.potNow; renderPot(); }
     await W(700); miniOff(); return;
@@ -2319,7 +3357,7 @@ async function flipShow(e) {
     feed(H.say(nm, 'go', 'goes') + ' big: ' + fmt(e.win) + '!', e.p); await Wread(1300, 800);
   } else {
     if (amt) { amt.textContent = 'Sway!'; amt.classList.add('gone'); }
-    Snd.slam(); buzz(200); face(e.p, '😭'); if (e.potNow != null) { disp.pot = e.potNow; renderPot(); }
+    Snd.slam(); buzz(200); face(e.p, 'cry'); if (e.potNow != null) { disp.pot = e.potNow; renderPot(); }
     feed('Went big and lost ' + fmt(e.win), e.p); LUCK.after = { bad: true, msg: 'Should have gone home. ' + fmt(e.win) + ' gone.' };
     await Wread(1700, 1000);
   }
@@ -2328,7 +3366,7 @@ async function homeShow(e) {
   if (!isHuman(e.p)) { feed('Took home ' + fmt(e.win) + ' from the jackpot machine', e.p); if (e.win >= 2000 && !e.pot) { banner('Huat Ah!', S.players[e.p].name + ' takes home the winnings', 'huat', e.win); await Wread(1500, 1100); } return; }
   feed('Took home ' + fmt(e.win) + ' from the jackpot machine', e.p);
   closeModal();
-  banner('Huat Ah!', H.say(S.players[e.p].name, 'take') + ' home', 'huat', e.win); face(e.p, '🤑');
+  banner('Huat Ah!', H.say(S.players[e.p].name, 'take') + ' home', 'huat', e.win); face(e.p, 'money');
   await Wread(1500, 1100);
 }
 // The 4D pool draw: one number rolls out digit by digit, then the bank's number, then who was closest.
@@ -2336,13 +3374,13 @@ async function fourShow(e) {
   const mine = e.res.filter((r) => isHuman(r.p)), won = e.res.filter((r) => r.win);
   e.res.forEach((r) => feed(r.win ? '4D ' + r.num + ' takes ' + fmt(r.win) + ' from the pool!' : '4D ' + r.num + ': ' + r.off + ' away', r.p));
   if (e.rolled) feed('4D: the bank\'s number ' + e.house + ' was closest. The pool rolls over: ' + fmt(e.poolNow));
-  if (!mine.length) { won.forEach((r) => { floatText(r.p, '4D huat!', '#1f7a45'); face(r.p, '🤑'); }); await W(500); return; }
+  if (!mine.length) { won.forEach((r) => { floatText(r.p, '4D huat!', '#1f7a45'); face(r.p, 'money'); }); await W(500); return; }
   const box = (d) => [...d].map((c) => `<i>${c}</i>`).join('');
   soft(false);
   openModal(`<div class="sheet fourDraw"><h2>${e.last ? 'Last 4D draw' : '4D draw'}</h2><p class="cabN">Pool ${fmt(e.pool)}. Closest number takes it.</p>
     <div class="prizes"><div class="prize"><small>Number</small><span class="dg" data-k="0">${box('????')}</span></div></div>
     <div class="tix">${e.res.map((r) => `<div class="tk4${isHuman(r.p) ? ' me' : ''}" data-p="${r.p}"><span class="tk">${Art.token(S.players[r.p].token)}</span><span class="dg">${box(r.num)}</span><b class="res"></b></div>`).join('')}
-    ${e.last ? '' : `<div class="tk4 bank"><span class="tk">🏦</span><span class="dg">${box(e.house)}</span><b class="res"></b></div>`}</div><div class="row"><button class="big" id="ok" style="visibility:hidden">OK</button></div></div>`);
+    ${e.last ? '' : `<div class="tk4 bank"><span class="tk">${Art.ui('bank')}</span><span class="dg">${box(e.house)}</span><b class="res"></b></div>`}</div><div class="row"><button class="big" id="ok" style="visibility:hidden">OK</button></div></div>`);
   const m = modal, sp = Math.max(1, prefs.speed);
   const cells = [...m.querySelectorAll('.prize .dg i')];
   for (let d = 0; d < 4; d++) {
@@ -2358,13 +3396,72 @@ async function fourShow(e) {
   });
   const bank = $('.tk4.bank', m); if (bank) { $('.res', bank).textContent = e.houseOff + ' away'; bank.classList.toggle('won', !!e.rolled); }
   const best = mine.slice().sort((a, b) => b.win - a.win)[0];
-  if (best.win) { Snd[best.win >= 1000 ? 'jackpot' : 'huat'](); FX.burst(innerWidth / 2, innerHeight / 2, 60, 'coin'); face(best.p, '🤑'); if (best.win >= 1000) { FX.fireworks(6); buzz([80, 60, 300]); } $('h2', m).textContent = 'HUAT! You take the pool'; }
+  if (best.win) { Snd[best.win >= 1000 ? 'jackpot' : 'huat'](); FX.burst(innerWidth / 2, innerHeight / 2, 60, 'coin'); face(best.p, 'money'); if (best.win >= 1000) { FX.fireworks(6); buzz([80, 60, 300]); } $('h2', m).textContent = 'HUAT! You take the pool'; }
   else if (e.rolled) { Snd.pay(); $('h2', m).textContent = 'Bank wins. Pool rolls over'; }
   else Snd.pay();
   const ok = $('#ok', m); if (ok) ok.style.visibility = '';
   await new Promise((res) => { let done = false; const fin = () => { if (done) return; done = true; if ($('.fourDraw', modal)) closeModal(); res(); }; if (ok) ok.onclick = fin; setTimeout(fin, best.win ? 6000 : 3500); });
 }
 
+// ---------------- Coming back to an online game ----------------
+// Each phone has a random id, so a player who drops gets the same seat back. The host's phone also keeps
+// the game itself, so even the host can close the app and carry on.
+const ROOM = 'huat.room.v1' + (window.__huatPid || ''), PID = 'huat.pid.v1';
+const rndId = () => Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 6);
+let pidNow = '';
+function myPid() { if (window.__huatPid) return window.__huatPid; if (pidNow) return pidNow; const x = store.get(PID); if (x && x.v === 1 && x.id) return (pidNow = x.id); pidNow = rndId(); store.set(PID, { v: 1, id: pidNow }); return pidNow; }
+const lastRoom = () => { const x = store.get(ROOM); return x && x.v === 1 && /^[A-Z]{4}$/.test(x.code || '') && Date.now() - x.ts < 3 * 3600e3 ? x : null; };
+let roomAt = 0;
+function keepRoom(force) {
+  if (!NET || !S || S.phase === 'over' || (!force && Date.now() - roomAt < 4000 && !NET.host)) return; roomAt = Date.now();
+  store.set(ROOM, NET.host ? { v: 1, ts: roomAt, host: true, code: NET.code, name: NET.name, token: NET.token, seats: NET.seats, bots: NET.bots, cfg: lastCfg, S } : { v: 1, ts: roomAt, host: false, code: NET.code, name: NET.name, token: NET.token });
+}
+const dropRoom = () => store.del(ROOM);
+// Whoever is connected plays their own seat; a bot keeps the others warm.
+function seatKinds() { if (!NET || !NET.host || !S || !NET.seats) return; NET.seats.forEach((q) => { const p = S.players[q.seat], on = NET.guests.some((g) => g.seat === q.seat); if (p) { p.kind = on ? 'human' : 'bot'; p.away = !on; } }); }
+async function backToRoom(r) {
+  soft(false); let quit = false;
+  openModal(`<div class="cardbox passbox"><div class="med">${Art.ui('phones')}</div><h3>Getting you back in...</h3><p>Room ${esc(r.code)}</p><div class="row"><button class="alt" id="bx">Cancel</button></div></div>`, (m) => { $('#bx', m).onclick = () => { quit = true; closeModal(); }; });
+  try {
+    if (r.host) await hostAgain(r, () => quit); else await joinRoom(r.code, r.name, r.token, () => quit);
+  } catch (e) {
+    if (quit) return; NET = null;
+    const gone = (e && e.type) === 'peer-unavailable'; if (gone) dropRoom();
+    openModal(`<div class="sheet"><h2>${gone ? 'That room is closed' : 'Could not get back in'}</h2><p>${gone ? 'The host has ended the game.' : esc(netErrText(e))}</p><div class="row"><button class="alt" id="bx">Main menu</button>${gone ? '' : '<button class="big" id="by">Try again</button>'}</div></div>`, (m) => { $('#bx', m).onclick = () => { closeModal(); if (redrawHome) redrawHome(); }; if ($('#by', m)) $('#by', m).onclick = () => backToRoom(r); });
+  }
+}
+async function hostAgain(r, quit) {
+  const room = await netLib().host(r.code, hostOnConn, { again: true, id: 'h' + myPid() });
+  if (quit()) { room.close(); return; }
+  NET = { host: true, code: r.code, room, relayOk: !!room.relay, relays: room.relays || 0, name: r.name, token: r.token, me: 0, guests: [], pend: [], bots: r.bots || 0, seats: r.seats || [], started: true };
+  room.onChange = () => { if (NET && NET.room === room) NET.relays = room.relays; };
+  lastCfg = r.cfg || null; FEED = []; TIPS_SEEN = new Set(); busy = false; S = r.S; seatKinds();
+  if (modal.classList.contains('show')) closeModal(); leaveHome(); begin(); toast('You are back. Friends rejoin by themselves.');
+}
+// ---- someone is taking very long ----
+const IDLE = 45, IDLE_WARN = 15;
+let idleT = 0;
+function idleArm() {
+  clearInterval(idleT); idleT = 0; if (!NET || !NET.host || !NET.started || !S || S.phase === 'over' || busy) return;
+  const k = actorNow(); if (!person(S, k) || NET.auto === k) return;
+  NET.idleK = k; NET.idleAt = Date.now(); const all = (NET.slow && NET.slow[k] ? 25 : IDLE);
+  idleT = setInterval(() => {
+    if (!NET || !NET.host || !S || busy || actorNow() !== k) { clearInterval(idleT); idleT = 0; return; }
+    const left = Math.ceil(all - (Date.now() - NET.idleAt) / 1000);
+    if (left > IDLE_WARN) return;
+    netBcast({ t: 'idle', k, left }); showIdle(k, left);
+    if (left > 0) return;
+    clearInterval(idleT); idleT = 0; NET.slow = NET.slow || {}; NET.slow[k] = 1; NET.auto = k;
+    feed('Taking a break. A bot plays this turn.', k); netBcast({ t: 'idle', k, left: 0 });
+    if (isHuman(k) && modal.classList.contains('show')) closeModal();
+    next();
+  }, 1000);
+}
+function idlePoke(k) { if (NET && NET.host && NET.idleK === k) { NET.idleAt = Date.now(); if (NET.slow) NET.slow[k] = 0; hideIdle(); } }
+function showIdle(k, left) { const el = $('#toast'); if (!el || !S) return; clearTimeout(toastT); el.textContent = left > 0 ? (isHuman(k) ? 'Still there? A bot plays this turn in ' + left : S.players[k].name + ' has ' + left + (left === 1 ? ' second' : ' seconds')) : S.players[k].name + ' is taking a break. A bot plays this turn.'; el.classList.add('on'); toastT = setTimeout(() => el.classList.remove('on'), left > 0 ? 1800 : 3000); }
+function hideIdle() { const el = $('#toast'); if (el) el.classList.remove('on'); }
+let pokeAt = 0;
+addEventListener('pointerdown', () => { if (!NET) return; if (NET.host) { idlePoke(0); return; } if (Date.now() - pokeAt > 3000) { pokeAt = Date.now(); netSend({ t: 'hi' }); hideIdle(); } }, true);
 // ---------------- Online play (room codes) ----------------
 // One phone hosts and runs the game. Friends join with a 4-letter code and send their taps
 // to the host; the host plays every move and sends the result to everyone.
@@ -2455,8 +3552,8 @@ function makeRelayNet(getLib, url) {
   }
   const pub = (cl, topic, obj, retain) => { try { cl.publish(topic, obj == null ? '' : JSON.stringify(obj), { qos: 1, retain: !!retain }); } catch (e) { /* offline for a moment */ } };
   return {
-    async host(code, onConn) {
-      const b = base(code), me = rid();
+    async host(code, onConn, opt) {
+      const b = base(code), me = (opt && opt.id) || rid();
       const cl = await client({ topic: b + '/host', payload: '', qos: 1, retain: true });
       // Is someone else already using this code?
       const taken = await new Promise((ok) => {
@@ -2553,21 +3650,21 @@ const errTag = (e) => (e && (e.type || e.message)) || 'unknown';
 const verErr = (v) => Object.assign(new Error('version'), { type: 'version', hostV: v });
 // Relay first: it works on any network, like a normal game server. The direct link is the backup.
 const bothNet = {
-  async host(code, onConn) {
-    const tag = (via) => (c) => { c.via = via; onConn(c); };
+  async host(code, onConn, opt) {
+    const again = !!(opt && opt.again), tag = (via) => (c) => { c.via = via; onConn(c); };
     // The second relay joins in the background, so a slow or blocked one never holds up the room.
     let closed = false, late = null;
-    const r2p = relayNet2.host(code, tag('relay'));
+    const r2p = relayNet2.host(code, tag('relay'), opt);
     const r2q = Promise.race([r2p.then((v) => ({ v }), (e) => ({ e })), new Promise((r) => setTimeout(() => r({ wait: true }), 3000))]);
     const [r1, d, r2] = await Promise.all([
-      relayNet.host(code, tag('relay')).then((v) => ({ status: 'fulfilled', value: v }), (e) => ({ status: 'rejected', reason: e })),
+      relayNet.host(code, tag('relay'), opt).then((v) => ({ status: 'fulfilled', value: v }), (e) => ({ status: 'rejected', reason: e })),
       peerNet.host(code, tag('direct')).then((v) => ({ status: 'fulfilled', value: v }), (e) => ({ status: 'rejected', reason: e })),
       r2q,
     ]);
     const all = [r1, d];
     if (r2.v) all.push({ status: 'fulfilled', value: r2.v });
     else if (r2.e) all.push({ status: 'rejected', reason: r2.e });
-    const taken = all.some((x) => x.status === 'rejected' && x.reason && x.reason.type === 'unavailable-id');
+    const taken = !again && all.some((x) => x.status === 'rejected' && x.reason && x.reason.type === 'unavailable-id');
     const shut = () => { closed = true; all.forEach((x) => { if (x.status === 'fulfilled') x.value.close(); }); if (late) late.close(); };
     if (taken) { shut(); r2p.then((x) => x.close(), () => {}); throw Object.assign(new Error('taken'), { type: 'unavailable-id' }); }
     if (r1.status === 'rejected' && d.status === 'rejected' && !r2.v) {
@@ -2616,17 +3713,18 @@ const netLib = () => window.__huatNet || bothNet;
 const clone = (m) => JSON.parse(JSON.stringify(m));
 function netSend(m) { if (NET && !NET.host && NET.c) NET.c.send(clone(m)); }
 function netBcast(m) { if (!NET || !NET.host) return; const raw = clone(m); NET.guests.forEach((g) => g.c.send(raw)); }
-function actorNow() {
-  if (!S) return -1;
-  if (S.phase === 'auction') return H.aucBidder(S);
-  if (S.phase === 'coe') return H.coeBidder(S);
-  if (S.phase === 'deal' && S.proposal) return S.proposal.to;
-  if (S.phase === 'debt' && S.debt) return S.debt.p;
-  return S.turn;
+function actorOf(s) {
+  if (!s) return -1;
+  if (s.phase === 'auction') return H.aucBidder(s);
+  if (s.phase === 'coe') return H.coeBidder(s);
+  if (s.phase === 'deal' && s.proposal) return s.proposal.to;
+  if (s.phase === 'debt' && s.debt) return s.debt.p;
+  return s.turn;
 }
+const actorNow = () => actorOf(S);
 function netLeave() {
   if (!NET) return;
-  const n = NET; NET = null;
+  const n = NET; NET = null; clearInterval(idleT); dropRoom();
   try {
     if (n.host) { n.guests.forEach((g) => { g.c.send({ t: 'bye' }); setTimeout(() => g.c.close(), 300); }); if (n.room) setTimeout(() => n.room.close(), 400); }
     else if (n.c) n.c.close();
@@ -2638,7 +3736,7 @@ const netErrText = (e) => {
   if (t === 'load' || t === 'network' || t === 'server-error' || t === 'socket-error' || t === 'socket-closed') return 'Could not reach the online service. Check your internet and try again.';
   if (t === 'browser-incompatible') return 'This browser cannot play online. Try Safari or Chrome.';
   if (t === 'connect') return 'Found the room but could not link the phones, even through the relay. Check both phones have internet, then join again.';
-  if (t === 'version') return 'Your phones are on different versions of the game. Both of you close the game, open it again from the link, then try again.';
+  if (t === 'version') return 'Your phones have different versions of the game. Please refresh: close it on both phones, open it again from the link, then try again.';
   if (t === 'timeout') return 'The room did not answer. Check the code, or ask the host to keep the game open.';
   return 'Could not connect. Try again.';
 };
@@ -2662,7 +3760,7 @@ function onlineSheet(code, err) {
   function draw(note, why) {
     soft(true);
     openModal(`<div class="sheet online"><h2>Play online</h2><p>Each person plays on their own phone. One person hosts and shares the room code.</p>
-      <div class="me"><button class="chr" id="chr" aria-label="Change your character">${Art.token(st.token)}</button><input id="onm" maxlength="14" placeholder="Your name" value="${esc(st.name)}" aria-label="Your name"></div>
+      <div class="me"><button class="chr" id="chr" aria-label="Change your character">${Art.token(st.token)}<i class="ed">${Art.ui('swap')}</i></button><input id="onm" maxlength="14" placeholder="Your name" value="${esc(st.name)}" aria-label="Your name"></div>
       <button class="big" id="hostB">Host a room</button>
       <div class="or">or join a friend's room</div>
       <div class="joinRow"><input id="code" maxlength="4" placeholder="CODE" autocapitalize="characters" autocomplete="off" value="${esc(code || '')}" aria-label="Room code"><button class="big go" id="joinB">Join</button></div>
@@ -2709,32 +3807,48 @@ function hostOnConn(c) {
   c.on('data', (m) => hostMsg(c, m));
   c.on('close', () => hostLost(c));
 }
-function lobbyPeople() { return [{ name: NET.name, token: NET.token, host: true }].concat(NET.guests.map((g) => ({ name: g.name, token: g.token, via: g.c && g.c.via }))); }
+function lobbyPeople() { return [{ name: NET.name, token: NET.token, outfit: looks().eq.outfit, host: true }].concat(NET.guests.map((g) => ({ name: g.name, token: g.token, outfit: g.outfit, via: g.c && g.c.via }))); }
 const viaText = (v) => v === 'relay' ? 'linked through relay' : v === 'direct' ? 'linked directly' : '';
-function lobbyBcast() { if (!NET) return; const people = lobbyPeople(); NET.guests.forEach((g) => g.c.send({ t: 'lobby', code: NET.code, people, bots: NET.bots })); }
+function lobbyBcast() { if (!NET) return; const people = lobbyPeople(); NET.guests.forEach((g) => g.c.send({ t: 'lobby', v: APP_VER, code: NET.code, people, bots: NET.bots })); }
+const OUTFIT_OK = (o) => (SHELF.outfit.some((x) => x.id === o) ? o : 'none');
 function hostMsg(c, m) {
   if (!NET || !NET.host || !m || typeof m !== 'object') return;
   if (m.t === 'hello') {
     if (NET.guests.some((g) => g.c === c)) return;
+    if (m.v !== APP_VER) { c.send({ t: 'full', why: 'Please refresh first: your friend has ' + (cmpVer(m.v || '0', APP_VER) < 0 ? 'a newer' : 'an older') + ' version of Huat Ah! Close the game, open it again from the link, then join again.' }); setTimeout(() => c.close(), 500); return; }
+    const pid = String(m.pid || '').slice(0, 24), same = pid && NET.guests.find((g) => g.pid === pid);
+    if (NET.started && pid && (NET.seats || []).some((q) => q.pid === pid)) { NET.pend.push({ back: pid, c }); netDrain(); return; }
+    if (same && !NET.started) { same.c = c; lobbyBcast(); drawLobby(); return; } // the same phone, reloaded
     if (NET.started) { c.send({ t: 'full', why: 'That game has already started. Ask the host to start a new room.' }); setTimeout(() => c.close(), 500); return; }
     if (NET.guests.length + 1 >= MAX_SEATS) { c.send({ t: 'full', why: 'That room is full. 4 players is the most.' }); setTimeout(() => c.close(), 500); return; }
     const name = String(m.name || '').trim().slice(0, 14) || 'Player ' + (NET.guests.length + 2);
     const used = new Set(lobbyPeople().map((p) => p.token));
-    NET.guests.push({ c, name, token: freeToken(used, Number.isInteger(m.token) ? m.token : null), seat: null });
+    NET.guests.push({ c, pid, name, outfit: OUTFIT_OK(m.outfit), token: freeToken(used, Number.isInteger(m.token) ? m.token : null), seat: null });
     NET.bots = Math.min(NET.bots, MAX_SEATS - 1 - NET.guests.length);
     Snd.coin(); lobbyBcast(); drawLobby();
     return;
   }
   const g = NET.guests.find((x) => x.c === c);
   if (!g || g.seat == null || !S) return;
+  idlePoke(g.seat); if (m.t === 'hi') return; if (m.t === 'score') { miniScore(g.seat, m); return; }
   NET.pend.push({ g, m });
   netDrain();
 }
 function netDrain() {
   if (!NET || !NET.host || busy || !NET.pend.length) return;
-  const { g, m } = NET.pend.shift();
-  hostRun(g, m);
+  const { g, m, back, c } = NET.pend.shift();
+  if (back) seatBack(back, c); else hostRun(g, m);
   if (!busy && NET && NET.pend.length) setTimeout(netDrain, 0);
+}
+// The same phone is back: same seat, and the game exactly as it stands.
+function seatBack(pid, c) {
+  const q = NET.seats.find((x) => x.pid === pid), k = q.seat, p = S && S.players[k]; if (!p) return;
+  const old = NET.guests.find((g) => g.seat === k); NET.guests = NET.guests.filter((g) => g !== old); if (old && old.c !== c) { try { old.c.close(); } catch (e) { /* already gone */ } }
+  NET.guests.push({ c, pid, name: q.name, token: q.token, outfit: q.outfit, seat: k }); if (NET.auto === k) NET.auto = null; if (NET.slow) NET.slow[k] = 0;
+  if (mgLive && mgLive.away) mgLive.away[k] = 1; // back in the middle of a mini game: a bot finishes that one
+  seatKinds(); c.send(clone({ t: 'start', S, me: k, back: true }));
+  NET.guests.forEach((g) => { if (g.c !== c) g.c.send(clone({ t: 'st', S })); });
+  feed('is back in the game', k); toast(p.name + ' is back.'); keepRoom(true); renderAll(); if (!busy) next();
 }
 function hostRun(g, m) {
   const k = g.seat;
@@ -2762,12 +3876,9 @@ function hostLost(c) {
   if (!NET.started || !S) { lobbyBcast(); drawLobby(); return; }
   const k = g.seat;
   if (k != null && S.players[k] && !S.players[k].out && S.phase !== 'over') {
-    S.players[k].kind = 'bot';
-    feed(S.players[k].name + ' left the game. A bot plays for them now.', k);
-    banner(S.players[k].name + ' left', 'A bot plays for them now.', 'bad');
-    netBcast({ t: 'st', S });
-    renderAll();
-    if (!busy) next();
+    seatKinds();
+    feed('dropped out. A bot plays until they are back.', k); toast(S.players[k].name + ' dropped out. A bot plays until they are back.');
+    if (!busy) { netBcast({ t: 'st', S }); renderAll(); next(); }
   }
 }
 function drawLobby() {
@@ -2775,19 +3886,19 @@ function drawLobby() {
   const people = lobbyPeople(), maxBots = MAX_SEATS - people.length;
   const link = STATS_ON ? location.origin + location.pathname + '?join=' + NET.code : '';
   soft(false);
-  openModal(`<div class="sheet online lobby"><h2>Your room is open</h2><p>Friends open Huat Ah!, tap <b>Play online</b> and type this code:</p><p class="errcode"><small>v${APP_VER} · ${NET.relays ? 'online relays ready: ' + NET.relays + ' of 2' : 'relays not reachable, direct link only'}</small></p>
+  openModal(`<div class="sheet online lobby"><h2>Your room is open</h2><p>Friends open Huat Ah!, tap <b>Friends</b>, then <b>Everyone on their own phone</b>, and type this code:</p><p class="errcode"><small>v${APP_VER} · ${NET.relays ? 'online relays ready: ' + NET.relays + ' of 2' : 'relays not reachable, direct link only'}</small></p>
     <div class="roomcode" aria-label="Room code ${NET.code.split('').join(' ')}">${NET.code}</div>
-    ${link ? '<div class="row" style="justify-content:center"><button class="alt" id="share">Share invite link</button></div>' : ''}
+    ${link ? `<div class="row"><button class="alt ib" id="share">${Art.ui('share')}<span>Share invite link</span></button></div>` : ''}
     <div class="list">${people.map((p, k) => `<div class="li" style="border-left-color:${COLORS[k]}"><div class="tk">${Art.token(p.token)}</div><div class="t"><b>${esc(p.name)}</b><small>${p.host ? 'Host (you)' : 'Joined' + (viaText(p.via) ? ', ' + viaText(p.via) : '')}</small></div></div>`).join('')}
     ${people.length < 2 ? '<p class="wait">Waiting for friends to join...</p>' : ''}</div>
     ${maxBots > 0 ? `<div class="botsRow"><span>Add bots</span>${Array.from({ length: maxBots + 1 }, (_, n) => `<button class="${NET.bots === n ? 'on' : ''}" data-b="${n}">${n}</button>`).join('')}</div>` : ''}
     <p><small>Uses the game length and options from the start screen.</small></p>
-    <div class="row"><button class="big" id="startB"${people.length < 2 ? ' disabled' : ''}>Start game</button><button class="alt" id="leave">Close room</button></div></div>`, (m) => {
+    <div class="row"><button class="alt" id="leave">Close room</button><button class="big" id="startB" style="flex-grow:2"${people.length < 2 ? ' disabled' : ''}>Start game</button></div></div>`, (m) => {
     m.querySelectorAll('[data-b]').forEach((b) => b.onclick = () => { NET.bots = +b.dataset.b; Snd.click(); lobbyBcast(); drawLobby(); });
     const sh = $('#share', m);
     if (sh) sh.onclick = async () => {
       const text = 'Come play Huat Ah! with me. Room code ' + NET.code;
-      try { if (navigator.share) await navigator.share({ title: 'Huat Ah!', text, url: link }); else { await navigator.clipboard.writeText(text + ' ' + link); sh.textContent = 'Link copied'; } } catch (e) { /* cancelled */ }
+      try { if (navigator.share) await navigator.share({ title: 'Huat Ah!', text, url: link }); else { await navigator.clipboard.writeText(text + ' ' + link); sh.querySelector('span').textContent = 'Link copied'; } } catch (e) { /* cancelled */ }
     };
     $('#startB', m).onclick = () => { if (NET && NET.guests.length) hostStart(); };
     $('#leave', m).onclick = () => { netLeave(); closeModal(); };
@@ -2803,26 +3914,27 @@ function hostStart() {
     players.push({ name: botNames[n], kind: 'bot', token: t, color: COLORS[players.length] });
   }
   NET.guests.forEach((g, n) => { g.seat = n + 1; });
+  NET.seats = NET.guests.map((g) => ({ pid: g.pid, seat: g.seat, name: g.name, token: g.token, outfit: g.outfit })); NET.auto = null; NET.slow = {};
   NET.started = true; NET.me = 0; NET.pend = [];
-  const cfg = { players, maxRounds: prefs.len, steady: prefs.steady, botStyle: prefs.style, ballot: prefs.ballot, auctions: prefs.auctions, powers: prefs.powers, chaos: prefs.chaos, luck: prefs.luck !== false };
+  const cfg = { players, maxRounds: prefs.len, steady: prefs.steady, botStyle: prefs.style, ballot: prefs.ballot, auctions: prefs.auctions, powers: prefs.powers, chaos: prefs.chaos, luck: prefs.luck !== false, minis: prefs.mini !== false };
   closeModal(); clearTimeout(botTimer);
   lastCfg = cfg; FEED = []; TIPS_SEEN = new Set(); busy = false;
-  S = H.newGame(cfg);
+  S = H.newGame(cfg); people.forEach((p, k) => { S.players[k].outfit = OUTFIT_OK(p.outfit); }); S.gid = rndId(); mgSetup(S, cfg.minis);
   track('start-online', 'Online game started');
   NET.guests.forEach((g) => g.c.send(clone({ t: 'start', S, me: g.seat })));
-  $('#setup').style.display = 'none';
+  leaveHome();
   begin();
 }
 
 // ---- Guest side ----
-async function joinRoom(code, name, token) {
-  const c = await netLib().join(code);
+async function joinRoom(code, name, token, quit) {
+  const c = await netLib().join(code); if (quit && quit()) { c.close(); return; }
   NET = { host: false, code, c, me: -1, name, token, inbox: Promise.resolve(), onState: null, lobby: null };
   c.on('data', (m) => { const n = NET; if (n && n.c === c) n.inbox = n.inbox.then(() => guestMsg(m)).catch(() => { /* keep going */ }); });
   c.on('close', () => { if (NET && NET.c === c) guestLost(); });
-  c.send({ t: 'hello', name, token });
+  c.send({ t: 'hello', v: APP_VER, name, token, outfit: looks().eq.outfit, pid: myPid() });
   track('online-join', 'Joined a room');
-  drawGuestLobby();
+  if (!S) drawGuestLobby();
 }
 function drawGuestLobby() {
   if (!NET || NET.host || S) return;
@@ -2837,21 +3949,26 @@ function drawGuestLobby() {
 }
 async function guestMsg(m) {
   if (!NET || NET.host || !m || typeof m !== 'object') return;
+  if (mgLive && (m.t === 'ev' || m.t === 'mon' || m.t === 'start' || (m.t === 'st' && m.S && !m.S.mini))) { miniAbort(); busy = false; }
+  if (m.t === 'mini' && m.S) { S = m.S; sync(); renderAll(); miniGuest(); return; }
+  if (m.t === 'st' && mgLive) { S = m.S; renderAll(); return; }
+  if (m.t === 'lobby' && m.v !== APP_VER) { dropRoom(); NET.leaving = true; netLeave(); closeModal(); onlineSheet('', netErrText({ type: 'version' })); return; }
   if (m.t === 'lobby') { NET.lobby = m; if (!S) drawGuestLobby(); }
-  else if (m.t === 'full') { const why = m.why; NET.leaving = true; netLeave(); closeModal(); onlineSheet('', why); }
-  else if (m.t === 'bye') guestLost();
+  else if (m.t === 'idle') { if (S) showIdle(m.k, m.left); }
+  else if (m.t === 'full') { dropRoom(); const why = m.why; NET.leaving = true; netLeave(); closeModal(); onlineSheet('', why); }
+  else if (m.t === 'bye') { dropRoom(); guestLost(true); }
   else if (m.t === 'start' && m.S) {
     clearTimeout(botTimer); NET.me = m.me; NET.onState = null;
     if (modal.classList.contains('show')) closeModal();
     lastCfg = null; FEED = []; TIPS_SEEN = new Set(); busy = false;
-    S = m.S;
-    $('#setup').style.display = 'none';
-    begin();
-  } else if (m.t === 'ev' && S) {
+    S = m.S; keepRoom(true); 
+    leaveHome();
+    begin(); if (m.back) toast('Welcome back. Same seat, same money.');
+  } else if ((m.t === 'ev' || m.t === 'mon') && S) {
     clearTimeout(botTimer);
-    busy = true; renderActs();
+    const id = runId; theirs = !isHuman(actorNow()); rushing = false; busy = true; clearTags(); renderActs();
     S = m.S;
-    try { await play(m.ev || []); } finally { stageOff(); busy = false; sync(); renderAll(); placeAll(); next(); }
+    try { if (m.t === 'mon') await montage(m.ev || [], m.was || { turn: 0 }); else await play(m.ev || []); } finally { if (id !== runId || !S) return; stageOff(); busy = false; rushing = false; sync(); renderAll(); placeAll(); next(); }
   } else if (m.t === 'st' && S) {
     if ($('.luck.spinning', modal)) closeModal(); // the host turned the spin down
     const was = busy; S = m.S; busy = false;
@@ -2860,18 +3977,26 @@ async function guestMsg(m) {
     if (f) f(); else if (was) next();
   }
 }
-function guestLost() {
+function guestLost(closed) {
   if (!NET || NET.host) return;
-  const me = NET.me; NET = null;
-  if (!S) { if (modal.classList.contains('show')) closeModal(); onlineSheet('', 'The host closed the room.'); return; }
+  const me = NET.me, was = NET; NET = null; if (was.leaving) return;
+  miniAbort(); if (S) { delete S.mini; if (S.minis) S.minis.done = S.round; }
+  if (!S) { if (modal.classList.contains('show')) closeModal(); dropRoom(); onlineSheet('', 'The host closed the room.'); return; }
   if (S.phase === 'over') return;
-  S.players.forEach((p, k) => { if (k !== me && p.kind !== 'bot') p.kind = 'bot'; });
-  busy = false; clearTimeout(botTimer);
-  soft(false);
-  openModal(`<div class="sheet" style="max-width:400px"><h2>Lost the host</h2><p>The connection to the host's phone dropped. You can finish this game here, with bots playing for everyone else.</p><div class="row"><button class="big" id="keep">Keep playing</button><button class="alt" id="end">Leave game</button></div></div>`, (m) => {
-    $('#keep', m).onclick = () => { closeModal(); renderAll(); next(); };
-    $('#end', m).onclick = () => { closeModal(); S = null; setup(); };
-  });
+  clearTimeout(botTimer); soft(false); let stop = false; const mine = S;
+  const alone = () => { stop = true; dropRoom(); S.players.forEach((p, k) => { if (k !== me && p.kind !== 'bot') p.kind = 'bot'; }); busy = false; closeModal(); renderAll(); next(); };
+  const leave = () => { stop = true; closeModal(); if (closed) dropRoom(); S = null; busy = false; setup(); };
+  openModal(closed
+    ? `<div class="sheet"><h2>The host left</h2><p>You can finish this game here, with bots playing for everyone else.</p><div class="row"><button class="alt" id="end">Leave game</button><button class="big" id="keep">Keep playing</button></div></div>`
+    : `<div class="cardbox passbox"><div class="med">${Art.ui('phones')}</div><h3>Connection dropped</h3><p id="lostT">Your seat is safe. Getting you back in...</p><div class="row"><button class="alt" id="end">Leave game</button><button class="alt" id="keep">Play on with bots</button></div></div>`, (m) => { $('#keep', m).onclick = alone; $('#end', m).onclick = leave; });
+  if (closed) return;
+  (async () => {
+    for (let n = 0; n < 40 && !stop && S === mine; n++) {
+      try { await joinRoom(was.code, was.name, was.token, () => stop || S !== mine); return; } catch (e) { NET = null; }
+      if (stop || S !== mine) return; const t = $('#lostT'); if (t && n > 2) t.textContent = 'Still trying. Your seat is safe while the host keeps the game open.';
+      await sleep(3000);
+    }
+  })();
 }
 // New-version check: GitHub Pages can serve an old copy for a while, and two phones on
 // different versions can't play online together. Offer a one-tap update when no game is running.
@@ -2882,8 +4007,7 @@ function showUpdate() {
   const d = document.createElement('div');
   d.id = 'upd';
   d.setAttribute('role', 'status');
-  d.style.cssText = 'position:fixed;left:50%;top:max(10px,env(safe-area-inset-top));transform:translateX(-50%);z-index:9999;background:#3a2a1a;color:#fff;border-radius:22px;padding:8px 8px 8px 16px;font:700 14px Nunito,sans-serif;display:flex;gap:10px;align-items:center;box-shadow:0 4px 14px rgba(0,0,0,.25);max-width:92vw';
-  d.innerHTML = '<span>New version ' + esc(newVer) + ' is ready</span><button style="border:0;border-radius:16px;padding:6px 14px;background:#ffcc33;color:#3a2a1a;font:800 14px Nunito,sans-serif">Update</button><button aria-label="Not now" style="border:0;background:none;color:#fff;font:800 18px Nunito,sans-serif;padding:0 6px">×</button>';
+  d.innerHTML = '<span>New version ' + esc(newVer) + ' is ready</span><button class="go">Update</button><button aria-label="Not now">' + Art.ui('close', true) + '</button>';
   const [up, no] = d.querySelectorAll('button');
   up.onclick = () => { track('update-' + newVer); location.replace(location.pathname + '?v=' + encodeURIComponent(newVer)); };
   no.onclick = () => d.remove();
@@ -2899,8 +4023,10 @@ function checkUpdate() {
 const joinParam = (() => { try { return (new URLSearchParams(location.search).get('join') || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4); } catch (e) { return ''; } })();
 
 // test hooks
-window.__huat = { get S() { return S; }, set S(v) { S = v; }, act, H, next, sync, renderAll, placeAll, buildBoard, get busy() { return busy; }, get NET() { return NET; }, onlineSheet, COLORS };
+window.__huat = { get S() { return S; }, set S(v) { S = v; }, act, H, next, get G3() { return G3; }, get state3() { return state3; }, load3, flat3, enter3, begin: () => { leaveHome(); begin(); }, banner, tip, menu, standSheet, showSquare, play, prefs, closeModal, onlineSheet, sync, renderAll, placeAll, buildBoard, get busy() { return busy; }, get NET() { return NET; }, COLORS };
 setup();
 if (joinParam) onlineSheet(joinParam);
 checkUpdate();
+// The home screen is up. Now fetch the city.
+(window.requestAnimationFrame || setTimeout)(() => setTimeout(load3, 30));
 }

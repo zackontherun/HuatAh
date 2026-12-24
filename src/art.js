@@ -132,5 +132,151 @@ var Art = (() => {
       ${top ? '<path d="M11 4V0l5 2 3-2 3 2 5-2v4z" fill="#ffb900"/>' : ''}
       <path d="M4 35H36" stroke="#374761" stroke-width="2" stroke-linecap="round"/>`);
   }
-  return { TOKENS, building, token, sqIcon, luck, city, SKIES, die, ICON, svg };
+  // ---- Interface icons: one family, chunky shapes with a warm dark outline. 32 x 32. ----
+  const RD = '#d6202f', GD = '#ffc93c', CR = '#fff7e6', IK = '#4a1210', BL = '#2f7de1', GR = '#2f9e54', TL = '#2aa39a', PU = '#7b45c9';
+  const UI = {
+    play: `<path d="M9.5 6.2v19.6a1.8 1.8 0 0 0 2.7 1.5l16-9.8a1.8 1.8 0 0 0 0-3L12.2 4.7a1.8 1.8 0 0 0-2.7 1.5z" fill="${CR}"/>`,
+    die: `<g transform="rotate(-10 16 16)"><rect x="4.5" y="4.5" width="23" height="23" rx="6.5" fill="#fffaf0"/><g stroke="none" fill="${RD}"><circle cx="11" cy="11" r="2.4"/><circle cx="21" cy="11" r="2.4"/><circle cx="16" cy="16" r="2.4"/><circle cx="11" cy="21" r="2.4"/><circle cx="21" cy="21" r="2.4"/></g></g>`,
+    house: `<path d="M7 14v13h18V14l-9-8z" fill="${CR}"/><path d="M13 27v-7h6v7z" fill="${GD}"/><path d="M3 16.2L16 4.5l13 11.7-2.7 2.9L16 9.9 5.7 19.1z" fill="${RD}"/>`,
+    swap: `<path d="M4 7.5h13V3.5l9.5 7-9.5 7v-4H4z" fill="${GD}"/><path d="M28 18.5H15v-4l-9.5 7 9.5 7v-4h13z" fill="${RD}"/>`,
+    slot: `<rect x="3" y="6" width="21" height="22" rx="5" fill="${RD}"/><rect x="6.5" y="12" width="14" height="9" rx="2" fill="#fffaf0"/><path d="M11.2 12v9M15.9 12v9" stroke-width="1.6"/><path d="M27.5 20V9" stroke-width="3"/><circle cx="27.5" cy="7" r="3.2" fill="${GD}"/>`,
+    friends: `<circle cx="22" cy="11" r="5" fill="${GD}"/><path d="M14 27c0-6 3.6-9 8-9s8 3 8 9z" fill="${GD}"/><circle cx="11" cy="12" r="5.5" fill="${CR}"/><path d="M2 28c0-6.5 4-9.5 9-9.5s9 3 9 9.5z" fill="${RD}"/>`,
+    daily: `<rect x="4" y="6" width="24" height="22" rx="5" fill="#fffaf0"/><path d="M4 13V11a5 5 0 0 1 5-5h14a5 5 0 0 1 5 5v2z" fill="${RD}"/><path d="M11 3.5v5M21 3.5v5" stroke-width="2.6"/><path d="M16 14.5l1.9 3.8 4.2.6-3 3 .7 4.1-3.8-2-3.8 2 .7-4.1-3-3 4.2-.6z" fill="${GD}" stroke-width="1.5"/>`,
+    sliders: `<path d="M5 9h22M5 16h22M5 23h22" stroke-width="3"/><circle cx="21" cy="9" r="3.6" fill="${GD}"/><circle cx="11" cy="16" r="3.6" fill="${RD}"/><circle cx="19" cy="23" r="3.6" fill="${CR}"/>`,
+    pad: `<path d="M9.5 9h13c4.6 0 7.5 3.4 7.5 8.6 0 4.3-1.5 7.4-4.2 7.4-2.3 0-3.2-3.6-5.3-3.6h-9C9.4 21.400 8.500 25 6.200 25 3.500 25 2 21.900 2 17.600 2 12.400 4.900 9 9.500 9z" fill="${RD}"/><path d="M10 12.300v6M7 15.300h6" stroke="${CR}" stroke-width="3"/><circle cx="20.300" cy="16.700" r="2.200" fill="${GD}"/><circle cx="24.300" cy="13.300" r="2.200" fill="${GD}"/>`,
+    help: `<circle cx="16" cy="16" r="12.5" fill="${GD}"/><path d="M12.3 12.6a3.8 3.8 0 1 1 5.6 3.3c-1.3.8-1.9 1.5-1.9 3" fill="none" stroke-width="2.8"/><circle cx="16" cy="23" r="1.7" fill="${IK}" stroke="none"/>`,
+    news: `<path d="M25 11h4v13a4 4 0 0 1-4 4z" fill="#e9d9b8"/><rect x="3" y="5" width="22" height="23" rx="3" fill="#fffaf0"/><rect x="6.5" y="8.5" width="15" height="5.5" rx="1" fill="${RD}" stroke="none"/><path d="M7 18h6M7 22h6M17 18h4.5M17 22h4.5" stroke-width="1.8"/>`,
+    rumour: `<path d="M5 5h22a2.5 2.5 0 0 1 2.5 2.5v12A2.5 2.5 0 0 1 27 22H16l-7 6v-6H5a2.5 2.5 0 0 1-2.5-2.5v-12A2.5 2.5 0 0 1 5 5z" fill="${GD}"/><g fill="${IK}" stroke="none"><circle cx="10" cy="13.5" r="1.9"/><circle cx="16" cy="13.5" r="1.9"/><circle cx="22" cy="13.5" r="1.9"/></g>`,
+    army: `<path d="M5 20C5 11 10 6 16 6s11 5 11 14z" fill="#5f8a3c"/><path d="M3 20h26a1.5 1.5 0 0 1 1.5 1.7C30 24.5 27 26 23 26H9c-4 0-7-1.5-7.5-4.3A1.5 1.5 0 0 1 3 20z" fill="#3f6a28"/><path d="M11 12q2-2 4-1M19 14q2-1 3 1" stroke="#b9d58a" stroke-width="2"/>`,
+    norent: `<circle cx="16" cy="16" r="12" fill="${CR}"/><path d="M19.5 11.5c-1-1.2-6.8-1.7-6.8 1.5 0 3.7 7 1.9 7 5.7 0 3.3-6 3-7.3 1M16 8.7v14.6" fill="none" stroke-width="2.2"/><path d="M7.5 24.5l17-17" stroke="${RD}" stroke-width="3.6"/>`,
+    train: `<rect x="6" y="3.5" width="20" height="22" rx="6" fill="#f4f8fb"/><rect x="9.5" y="8" width="13" height="7" rx="2" fill="${BL}"/><path d="M6.5 19h19" stroke="${RD}" stroke-width="3"/><path d="M10 28.5l2-3M22 28.5l-2-3"/>`,
+    bolt: `<path d="M18.5 3L6 18.5h8.5L12.5 29 26 13h-8.5z" fill="${GD}"/>`,
+    shield: `<path d="M16 3.5l11 3.7v8.3c0 7-4.7 11-11 13.5C9.7 26.5 5 22.5 5 15.5V7.2z" fill="${BL}"/><path d="M11 16l3.7 3.7L21.5 12" fill="none" stroke="#fff" stroke-width="3"/>`,
+    receipt: `<path d="M7 3.5h18V28l-3-2-3 2-3-2-3 2-3-2-3 2z" fill="#fffaf0"/><path d="M11.5 10h9M11.5 14.5h9" stroke-width="1.9"/><path d="M11.5 20h9" stroke="${RD}" stroke-width="3"/>`,
+    bomb: `<circle cx="14" cy="19" r="9.5" fill="#3c3f4d"/><path d="M19.5 11l3-3" stroke-width="4.5"/><path d="M22.5 8c1-3 4-3 4.5-.5" fill="none"/><path d="M27.5 8.5l1.8 2.2M28.5 5.8l2-1.3M25.3 4.5L24.6 2" stroke="${GD}" stroke-width="2.2"/><path d="M9.5 16.5q1-3 4-3.7" stroke="#fff" stroke-width="2.2" fill="none"/>`,
+    crown: `<path d="M4 25L2.8 10.5l7 5L16 5.5l6.2 10 7-5L28 25z" fill="${GD}"/><circle cx="16" cy="20" r="2.3" fill="${RD}" stroke-width="1.5"/>`,
+    camera: `<path d="M4 9.5h5l2-4h10l2 4h5a1.5 1.5 0 0 1 1.5 1.5v14A1.5 1.5 0 0 1 28 26.5H4A1.5 1.5 0 0 1 2.5 25V11A1.5 1.5 0 0 1 4 9.5z" fill="${CR}"/><circle cx="16" cy="17.5" r="5.5" fill="${TL}"/>`,
+    sound: `<path d="M4 12v8h5.5l7.5 6V6l-7.5 6z" fill="${GD}"/><path d="M21 11.5a6 6 0 0 1 0 9M24.5 8a11 11 0 0 1 0 16" fill="none" stroke-width="2.6"/>`,
+    mute: `<path d="M4 12v8h5.5l7.5 6V6l-7.5 6z" fill="#d9c7a8"/><path d="M22 12.5l7 7M29 12.5l-7 7" stroke="${RD}" stroke-width="3"/>`,
+    eye: `<path d="M2.5 16S7.5 7 16 7s13.5 9 13.5 9-5 9-13.5 9S2.5 16 2.5 16z" fill="#fffaf0"/><circle cx="16" cy="16" r="5" fill="${TL}"/><circle cx="16" cy="16" r="1.7" fill="${IK}" stroke="none"/>`,
+    timer: `<path d="M13 3.5h6M16 4v4"  stroke-width="2.8"/><circle cx="16" cy="18" r="10.5" fill="#fffaf0"/><path d="M16 12v6l4 2.5" fill="none" stroke="${RD}" stroke-width="2.8"/>`,
+    bulb: `<path d="M16 3.5a9 9 0 0 0-5.5 16.1c1 .9 1.5 1.7 1.5 2.9h8c0-1.2.5-2 1.5-2.9A9 9 0 0 0 16 3.5z" fill="${GD}"/><path d="M12.5 26h7M14 29h4" stroke-width="2.6"/>`,
+    speed: `<path d="M4 7l10 9-10 9zM16 7l11 9-11 9z" fill="${GD}"/>`,
+    gear: `<path d="M13.5 3h5l.8 3.7 2.7 1.1 3.2-2 3.5 3.5-2 3.2 1.1 2.7 3.7.8v5l-3.7.8" fill="none" stroke="none"/><circle cx="16" cy="16" r="8.5" fill="${GD}"/><path d="M16 3v5M16 24v5M3 16h5M24 16h5M6.8 6.8l3.5 3.5M21.7 21.7l3.5 3.5M25.2 6.8l-3.5 3.5M10.3 21.7l-3.5 3.5" stroke-width="3.8"/><circle cx="16" cy="16" r="3.5" fill="${CR}"/>`,
+    taxi: `<path d="M3 18.5c0-1.5 1-2.6 2.5-3L8 9.5A3 3 0 0 1 10.8 7.5h10.4A3 3 0 0 1 24 9.5l2.5 6c1.5.4 2.5 1.5 2.5 3V24H3z" fill="${GR}"/><path d="M9 14.5l1.7-4h10.6l1.7 4z" fill="#dff4ff"/><circle cx="9.5" cy="24" r="3.2" fill="#3c3f4d"/><circle cx="22.5" cy="24" r="3.2" fill="#3c3f4d"/><path d="M13 7.5V4.5h6v3" fill="${GD}"/>`,
+    eyeoff: `<path d="M2.5 16S7.5 7 16 7s13.5 9 13.5 9-5 9-13.5 9S2.5 16 2.5 16z" fill="#fffaf0"/><circle cx="16" cy="16" r="5" fill="#b9a27f"/><path d="M5.5 26.5l21-21" stroke="${RD}" stroke-width="3.4"/>`,
+    bank: `<path d="M3 12L16 4l13 8v2.5H3z" fill="${GD}"/><path d="M7.5 15v9M13.2 15v9M18.8 15v9M24.5 15v9" stroke-width="3"/><path d="M3 24.5h26V28H3z" fill="${CR}"/>`,
+    phones: `<rect x="3.5" y="7" width="11.5" height="19" rx="3" fill="${CR}"/><rect x="17" y="7" width="11.5" height="19" rx="3" fill="${GD}"/><path d="M8 22.5h2.5M21.5 22.5H24" stroke-width="2.2"/><path d="M12.5 3.5q3.5-2 7 0" fill="none" stroke="${RD}" stroke-width="2.6"/>`,
+    pass: `<rect x="9.5" y="3" width="13" height="22" rx="3.5" fill="${CR}"/><path d="M14.5 21h3" stroke-width="2.2"/><path d="M4 18c0 8 8 11.5 15 10" fill="none" stroke="${RD}" stroke-width="2.8"/><path d="M16.5 24.5l4 3.3-4.5 3" fill="none" stroke="${RD}" stroke-width="2.6"/>`,
+    share: `<path d="M8 13H6v14.5h20V13h-2" fill="${CR}"/><path d="M8 13H6v14.5h20V13h-2" fill="none"/><path d="M16 20.5V9" stroke-width="3"/><path d="M9.5 11L16 3.5 22.5 11z" fill="${GD}"/>`,
+    copy: `<rect x="10" y="9" width="17" height="19" rx="3" fill="${CR}"/><path d="M6 22.5a2 2 0 0 1-1.5-2V6.5a3 3 0 0 1 3-3h12a2 2 0 0 1 2 1.5" fill="none"/>`,
+    save: `<path d="M16 4v13" stroke-width="3.4"/><path d="M8.5 13.5L16 22l7.5-8.5z" fill="${GD}"/><path d="M5 21v6.5h22V21" fill="none" stroke-width="3"/>`,
+    home: `<path d="M7 14v13h18V14l-9-8z" fill="${GD}"/><path d="M3 16.2L16 4.5l13 11.7-2.7 2.9L16 9.9 5.7 19.1z" fill="${CR}"/><path d="M13 27v-7h6v7z" fill="${RD}"/>`,
+    back: `<path d="M20 5.5L9.5 16 20 26.5" fill="none" stroke-width="4"/>`,
+    close: `<path d="M8 8l16 16M24 8L8 24" fill="none" stroke-width="4"/>`,
+    check: `<path d="M5.5 17l7 7L27 8.5" fill="none" stroke-width="4.4"/>`,
+    lock: `<path d="M10 14V10a6 6 0 0 1 12 0v4" fill="none" stroke-width="3"/><rect x="6" y="14" width="20" height="14.5" rx="4" fill="${GD}"/><circle cx="16" cy="21" r="2.3" fill="${IK}" stroke="none"/>`,
+    star: `<path d="M16 3l4 8.2 9 1.3-6.5 6.3 1.5 9L16 23.5l-8 4.3 1.5-9L3 12.5l9-1.3z" fill="${GD}"/>`,
+    shirt: `<path d="M11 5l-8 5 3 7 4-1.500V28h12V15.500L26 17l3-7-8-5a5 5 0 0 1-10 0z" fill="${RD}"/><path d="M16 14l1.300 2.600 2.900.4-2.100 2 .5 2.900-2.600-1.400-2.600 1.400.5-2.900-2.100-2 2.900-.4z" fill="${GD}" stroke-width="1.200"/>`,
+    family: `<circle cx="9.500" cy="9" r="4.500" fill="${CR}"/><circle cx="22.500" cy="9" r="4.500" fill="${GD}"/><path d="M2.500 27c0-7 2.500-11 7-11 3 0 5 1.800 6.200 4.500C17 17.800 19.500 16 22.500 16c4.500 0 7 4 7 11z" fill="${RD}"/><circle cx="16" cy="19" r="3.300" fill="${CR}"/><path d="M10.500 28c0-3.500 2-5.500 5.500-5.500s5.500 2 5.500 5.500z" fill="${TL}"/>`,
+    coin: `<circle cx="16" cy="16" r="12.5" fill="${GD}"/><circle cx="16" cy="16" r="8.8" fill="none" stroke="#b86a00" stroke-width="1.6"/><path d="M19.5 12c-1-1.3-7-1.7-7 1.3 0 3.6 7.2 1.8 7.2 5.4 0 3.2-6.2 2.9-7.5 1M16 9.5v13" fill="none" stroke-width="2.2"/>`,
+    log: `<rect x="5" y="3.5" width="22" height="25" rx="4" fill="#fffaf0"/><path d="M14 10h8.5M14 16h8.5M14 22h8.5" stroke-width="2.2"/><g stroke="none"><circle cx="10" cy="10" r="1.9" fill="${RD}"/><circle cx="10" cy="16" r="1.9" fill="${BL}"/><circle cx="10" cy="22" r="1.9" fill="${GR}"/></g>`,
+    gavel: `<path d="M18.5 13.5L29 24a2.5 2.5 0 0 1-3.5 3.5L15 17z" fill="${CR}"/><path d="M6.5 12.5l9-9 7.5 7.5-9 9z" fill="${RD}"/><path d="M5 10.5l3.5 3.5M17 2.5l6.5 6.5M4 27.5h11" stroke-width="3.4"/>`,
+    ticket: `<path d="M3 9h26v5a2.5 2.5 0 0 0 0 5v5H3v-5a2.5 2.5 0 0 0 0-5z" fill="${GD}"/><path d="M11 9.5v14" stroke-dasharray="2.5 2.5"/><path d="M16 14.5h8M16 19h6" stroke-width="2.2"/>`,
+    key: `<circle cx="10.5" cy="16" r="6.5" fill="${GD}"/><circle cx="10.5" cy="16" r="2" fill="${CR}"/><path d="M17 16h12M25 16v5M20.5 16v4" stroke-width="3.2"/>`,
+    letter: `<rect x="3" y="7" width="26" height="18.5" rx="3" fill="#fffaf0"/><path d="M4 9l12 9 12-9" fill="none"/><circle cx="16" cy="19" r="3" fill="${RD}" stroke-width="1.4"/>`,
+    up: `<path d="M16 4.5L27 16h-6.5v11h-9V16H5z" fill="${GR}"/>`,
+    down: `<path d="M16 27.5L27 16h-6.5V5h-9v11H5z" fill="${RD}"/>`,
+    look: `<path d="M9 4H5.5A1.5 1.5 0 0 0 4 5.5V9M23 4h3.5A1.5 1.5 0 0 1 28 5.5V9M9 28H5.5A1.5 1.5 0 0 1 4 26.5V23M23 28h3.5a1.5 1.5 0 0 0 1.5-1.5V23" fill="none" stroke-width="3"/><path d="M10 21v-7h5v-4h7v11z" fill="${GD}"/>`,
+    minus: `<path d="M7 16h18" stroke-width="4.4"/>`, plus: `<path d="M7 16h18M16 7v18" stroke-width="4.4"/>`,
+    flag: `<path d="M7 3.5v25" stroke-width="3"/><path d="M8 5h17l-4 5.5 4 5.5H8z" fill="${RD}"/>`,
+    tower: `<path d="M8 28V13h16v15z" fill="${GD}"/><path d="M8 13l8-9 8 9z" fill="${RD}"/><path d="M12 17.5h2.5M17.5 17.5H20M12 22h2.5M17.5 22H20" stroke-width="2.2"/>`,
+  };
+  // name, size-free. Icons take their outline colour from the text when `mono` is set.
+  const ui = (name, mono) => `<svg class="ui" viewBox="0 0 32 32" aria-hidden="true"><g stroke="${mono ? 'currentColor' : IK}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">${UI[name] || UI.star}</g></svg>`;
+  // Small reaction faces that pop up on a player's card.
+  const FACE_BITS = {
+    eyes: `<circle cx="11" cy="13" r="2.1" fill="${IK}" stroke="none"/><circle cx="21" cy="13" r="2.1" fill="${IK}" stroke="none"/>`,
+    shut: `<path d="M8.5 13.5q2.5-3 5 0M18.5 13.5q2.5-3 5 0" fill="none"/>`,
+    grin: `<path d="M9.5 18.5h13c0 4.5-2.8 7-6.5 7s-6.5-2.5-6.5-7z" fill="#fff"/>`,
+    brow: `<path d="M8 9.5l5 2M24 9.5l-5 2" stroke-width="2.4"/>`,
+  };
+  const FACES = {
+    happy: FACE_BITS.eyes + `<path d="M10 19q6 6 12 0" fill="none" stroke-width="2.4"/>`,
+    laugh: FACE_BITS.shut + FACE_BITS.grin,
+    win: `<g fill="${RD}" stroke="none"><path d="M11 8.5l1.4 2.9 3.2.5-2.3 2.2.5 3.2-2.8-1.5-2.9 1.5.6-3.2-2.3-2.2 3.2-.5z"/><path d="M21 8.5l1.4 2.9 3.2.5-2.3 2.2.5 3.2-2.8-1.5-2.9 1.5.6-3.2-2.3-2.2 3.2-.5z"/></g>` + FACE_BITS.grin.replace('18.5h13', '19.5h13'),
+    money: `<g fill="none" stroke="${GR}" stroke-width="2"><path d="M13 10.5c-1-1-4.5-1-4.5 1s4.7 1 4.7 3.2-4 2-5 .8M10.8 8v10.5M23.5 10.5c-1-1-4.5-1-4.5 1s4.7 1 4.7 3.2-4 2-5 .8M21.3 8v10.5"/></g><path d="M10 21q6 5 12 0" fill="none" stroke-width="2.4"/>`,
+    sad: FACE_BITS.eyes + `<path d="M10.5 23q5.5-5 11 0" fill="none" stroke-width="2.4"/>`,
+    cry: FACE_BITS.shut + `<path d="M10.5 24q5.5-5 11 0" fill="none" stroke-width="2.4"/><path d="M9 16.5c2 3 2 5.5 0 5.5s-2-2.5 0-5.5zM23 16.5c2 3 2 5.5 0 5.5s-2-2.5 0-5.5z" fill="#58b8ff" stroke-width="1.2"/>`,
+    shock: `<circle cx="11" cy="12.5" r="3" fill="#fff"/><circle cx="21" cy="12.5" r="3" fill="#fff"/><g fill="${IK}" stroke="none"><circle cx="11" cy="12.5" r="1.2"/><circle cx="21" cy="12.5" r="1.2"/></g><ellipse cx="16" cy="22" rx="3" ry="3.8" fill="${IK}" stroke="none"/>`,
+    angry: FACE_BITS.eyes + FACE_BITS.brow + `<path d="M10.5 22.5h11" stroke-width="2.6"/>`,
+    smug: `<path d="M6 10.5h20l-1 4a3.2 3.2 0 0 1-3.2 2.5h-1.3a3.2 3.2 0 0 1-3.1-2.5L16.7 12h-1.4l-.7 2.5a3.2 3.2 0 0 1-3.1 2.5h-1.3A3.2 3.2 0 0 1 7 14.5z" fill="#23262f"/><path d="M12 22q5 2.5 8.5-1" fill="none" stroke-width="2.4"/>`,
+    think: `<circle cx="11" cy="13" r="2.1" fill="${IK}" stroke="none"/><path d="M18.5 13h5M8 8.5q3-2 5.5 0" fill="none" stroke-width="2.2"/><path d="M12 22h7" stroke-width="2.4"/>`,
+    phew: FACE_BITS.shut + `<path d="M11 21q5 4 10 0" fill="none" stroke-width="2.4"/><path d="M26 5c2.4 3.2 2.4 5.6 0 5.6s-2.4-2.4 0-5.6z" fill="#58b8ff" stroke-width="1.2"/>`,
+    dead: `<path d="M8.5 10.5l5 5M13.5 10.5l-5 5M18.5 10.5l5 5M23.5 10.5l-5 5" stroke-width="2.4"/><ellipse cx="16" cy="22" rx="3.4" ry="2.4" fill="${IK}" stroke="none"/>`,
+  };
+  const face = (k) => `<svg class="ui" viewBox="0 0 32 32" aria-hidden="true"><g stroke="${IK}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><circle cx="16" cy="16" r="13.5" fill="${k === 'angry' ? '#ff8a5c' : k === 'dead' ? '#d9d2c4' : '#ffd54a'}"/>${FACES[k] || FACES.happy}</g></svg>`;
+  // ---- Small pictures of the looks in the Collection: cities, dice, outfits. 72 x 56. ----
+  const CITY_LOOK = { // sky top, sky bottom, ground, tray, buildings, windows
+    classic: ['#3f9ff0', '#d8f1ff', '#7cc956', '#c4182a', ['#ff9f8a', '#ffd36b', '#7fd6c2', '#8fc4f2'], '#fffaf0'],
+    garden: ['#8fd8c8', '#f4fbe0', '#4f9f42', '#f2efe2', ['#f4f1e0', '#cfe6c4', '#ffe0ea', '#d8ecf0'], '#5a9a7a'],
+    cny: ['#4a0a20', '#c2303a', '#a7853a', '#ffc53d', ['#ff6b5a', '#ffc93c', '#e8443a', '#ff9a4a'], '#fff0b8'],
+    neon: ['#0c0626', '#4a1f8a', '#1f1740', '#ff1f8a', ['#2c2456', '#3a2a78', '#231a48', '#34236a'], '#28e0ff'],
+  };
+  function lookCity(id) {
+    const [a, b, gr, tray, bl, win] = CITY_LOOK[id] || CITY_LOOK.classic, hs = [[8, 20], [20, 30], [33, 15], [44, 26], [56, 18]], ex = {
+      classic: '<circle cx="58" cy="12" r="6" fill="#fff3c0"/>',
+      garden: '<path d="M22 44a14 14 0 0 1 28 0z" fill="#d8fff2" stroke="#d9a94a" stroke-width="1.6"/><path d="M29 44V33M36 44V30M43 44V33" stroke="#d9a94a" stroke-width="1.2"/><circle cx="14" cy="42" r="3" fill="#ff8fd0"/><circle cx="59" cy="41" r="3" fill="#ffd45a"/>',
+      cny: '<path d="M4 6q32 14 64 0" stroke="#ffd76a" stroke-width="1.2" fill="none"/><g fill="#ff2a3a" stroke="#ffd76a" stroke-width="1"><ellipse cx="16" cy="14" rx="4.6" ry="4"/><ellipse cx="36" cy="17" rx="5.4" ry="4.8"/><ellipse cx="56" cy="14" rx="4.6" ry="4"/></g>',
+      neon: '<path d="M4 47H68" stroke="#ff4fd8" stroke-width="1.6"/><path d="M8 20V8M20 16V6M56 22V10" stroke="#ff4fd8" stroke-width="1.6"/><circle cx="58" cy="10" r="5" fill="none" stroke="#28e0ff" stroke-width="1.8"/>',
+    }[id];
+    return `<svg viewBox="0 0 72 56" aria-hidden="true"><defs><linearGradient id="lk-${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="72" height="56" rx="11" fill="url(#lk-${id})"/>${id === 'garden' ? '' : hs.map(([x, h], k) => `<rect x="${x - 5}" y="${44 - h}" width="11" height="${h}" rx="1.5" fill="${bl[k % 4]}"/>${[0, 1, 2, 3].filter((r) => r * 6 + 6 < h).map((r) => `<path d="M${x - 3} ${48 - h + r * 6}h2.5m2 0h2.5" stroke="${win}" stroke-width="2.2"/>`).join('')}`).join('')}${ex}<path d="M0 44h72v1a11 11 0 0 1-11 11H11A11 11 0 0 1 0 45z" fill="${gr}"/><path d="M0 50h72a11 11 0 0 1-11 6H11A11 11 0 0 1 0 50z" fill="${tray}"/></svg>`;
+  }
+  const DICE_LOOK = { classic: ['#fffaf0', '#e2cfa6', '#c9b081', '#dc1f33'], jade: ['#4fc08d', '#2c946a', '#1f7f58', '#ffe08a'], gold: ['#ffd968', '#eeb02a', '#c98512', '#8a0f1c'], kopi: ['#7a4526', '#5a3018', '#3c1e0e', '#fff0d8'] };
+  function lookDice(id) { const [t, l, r, pip] = DICE_LOOK[id] || DICE_LOOK.classic, e = (x, y, a, b) => `<ellipse cx="${x}" cy="${y}" rx="${a}" ry="${b}" fill="${pip}"/>`; return `<svg viewBox="0 0 72 56" aria-hidden="true"><ellipse cx="36" cy="50" rx="21" ry="4" fill="#0002"/><g stroke-linejoin="round" stroke-width="4"><path d="M36 6L57 17 36 28 15 17z" fill="${t}" stroke="${t}"/><path d="M15 18l21 11v20L15 38z" fill="${l}" stroke="${l}"/><path d="M57 18L36 29v20l21-11z" fill="${r}" stroke="${r}"/></g>${e(36, 17, 4.4, 2.5)}${e(21, 27, 2, 2.6)}${e(30, 41, 2, 2.6)}${e(42, 41, 2, 2.6)}${e(46.5, 33.5, 2, 2.6)}${e(51, 26, 2, 2.6)}</svg>`; }
+  const OUTFIT_LOOK = {
+    none: '<circle cx="36" cy="28" r="17" fill="none" stroke="#b9936a" stroke-width="4"/><path d="M24 40l24-24" stroke="#b9936a" stroke-width="4" stroke-linecap="round"/>',
+    party: '<path d="M36 5l15 38q-15 7-30 0z" fill="#ff4f8a"/><path d="M31.5 16l11 4M27.5 26l19 6M23.5 36l22 7" stroke="#ffe27a" stroke-width="4"/><circle cx="36" cy="7" r="5" fill="#35c6e8"/>',
+    shades: '<path d="M8 19h56l-3 13a9 9 0 0 1-9 7h-4a9 9 0 0 1-9-7l-1-5h-4l-1 5a9 9 0 0 1-9 7h-4a9 9 0 0 1-9-7z" fill="#1d1b2e"/><path d="M16 24l6 0M44 24l6 0" stroke="#ff4fd8" stroke-width="3" stroke-linecap="round"/>',
+    crown: '<path d="M14 42L10 15l14 11L36 8l12 18 14-11-4 27z" fill="#ffc93c" stroke="#c98500" stroke-width="2.5" stroke-linejoin="round"/><circle cx="36" cy="33" r="4" fill="#e2263a"/><circle cx="23" cy="34" r="2.6" fill="#35c6b4"/><circle cx="49" cy="34" r="2.6" fill="#35c6b4"/>',
+    helmet: '<path d="M14 36a22 22 0 0 1 44 0z" fill="#ffc21a"/><path d="M31 15h10v17H31z" fill="#ffe27a"/><path d="M8 36h56a3 3 0 0 1 0 8H8a3 3 0 0 1 0-8z" fill="#f0a500"/>',
+    orange: '<circle cx="36" cy="32" r="17" fill="#ff8a1f"/><circle cx="29" cy="26" r="4.5" fill="#ffb867"/><path d="M36 16q2-10 15-10-1 11-15 10z" fill="#3f9b46"/><path d="M36 17v-7" stroke="#6b4423" stroke-width="3.5" stroke-linecap="round"/>',
+  };
+  const look = (kind, id) => (kind === 'theme' ? lookCity(id) : kind === 'dice' ? lookDice(id) : `<svg viewBox="0 0 72 56" aria-hidden="true">${OUTFIT_LOOK[id] || OUTFIT_LOOK.none}</svg>`);
+  // The red chop on the daily stamp card.
+  const stamp = () => '<svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13" fill="#d6202f"/><circle cx="16" cy="16" r="10" fill="none" stroke="#ffd9a0" stroke-width="1.6"/><path d="M16 8.5l2.3 4.7 5.2.8-3.8 3.7.9 5.2-4.6-2.5-4.6 2.5.9-5.2L8.5 14l5.2-.8z" fill="#ffe9b8"/></svg>';
+  // ---- A small picture for every headline. 64 x 64, same outline as the icons. ----
+  const jk = (x = 32, y = 0, k = 1) => `<g transform="translate(${x} ${y}) scale(${k})"><circle cx="0" cy="17" r="9" fill="#f2c79a"/><path d="M-9 15q0-10 9-10t9 10q-4-4-9-4t-9 4z" fill="#d9dde3"/><path d="M-6 17h4M2 17h4" stroke-width="2.4"/><path d="M-16 46c0-14 5-19 16-19s16 5 16 19z" fill="#24262e"/><path d="M-5 27l5 8 5-8M0 35v11" stroke="#6b7080" stroke-width="1.8" fill="none"/></g>`;
+  const flat = (x, y, h, c, w = 14) => `<rect x="${x}" y="${y - h}" width="${w}" height="${h}" rx="1.5" fill="${c}"/>${Array.from({ length: Math.floor((h - 4) / 7) }, (_, r) => `<path d="M${x + 3} ${y - h + 5 + r * 7}h3m2.5 0h3" stroke="#fff7e6" stroke-width="2.6"/>`).join('')}`;
+  const arrow = (up, x, y) => (up ? `<path d="M${x} ${y}l8-9 8 9h-5v9h-6v-9z" fill="${GR}"/>` : `<path d="M${x} ${y}l8 9 8-9h-5v-9h-6v9z" fill="${RD}"/>`);
+  const NEWS_PIC = [
+    () => jk(20, 8) + `<rect x="37" y="24" width="21" height="21" rx="4" fill="#2f9e54"/><rect x="42.5" y="29.5" width="10" height="10" rx="2" fill="${GD}"/><path d="M42 24v-5M48 24v-5M54 24v-5M42 45v5M48 45v5M54 45v5" stroke-width="2.4"/>`,
+    () => jk(18, 8) + `<g transform="rotate(24 46 34)"><path d="M46 10v46" stroke="#a9744a" stroke-width="2.6"/><rect x="40.5" y="13" width="11" height="8" rx="3.5" fill="#b5532a"/><rect x="40.5" y="23" width="11" height="8" rx="3.5" fill="#c9672f"/><rect x="40.5" y="33" width="11" height="8" rx="3.5" fill="#b5532a"/></g>`,
+    () => `<rect x="7" y="18" width="50" height="27" rx="5" fill="#2b2f3f"/><circle cx="21" cy="31.5" r="8.5" fill="#5a6278"/><circle cx="43" cy="31.5" r="8.5" fill="#5a6278"/><path d="M21 25v13M14.5 31.5h13M43 25v13M36.5 31.5h13" stroke-width="2"/><path d="M12 45v6h22v-6" fill="${GD}"/>` + arrow(1, 42, 14),
+    () => jk(18, 8) + flat(36, 54, 36, '#4fb3d9') + flat(49, 54, 25, '#8a5a3c', 11),
+    () => flat(37, 40, 32, '#4fb3d9', 18) + [9, 19, 29, 39, 49].map((x, k) => `<circle cx="${x + 2}" cy="${45 - k % 2}" r="4" fill="#f2c79a"/><path d="M${x - 3} 59c0-7 2-9 5-9s5 2 5 9z" fill="${[RD, GD, TL, PU, BL][k]}"/>`).join(''),
+    () => flat(9, 54, 34, '#e23b3b') + flat(25, 54, 24, '#f2c21b') + `<g stroke="#4aa6ea" stroke-width="3"><path d="M48 14v24M37.5 20l21 12M58.5 20l-21 12"/></g>` + arrow(0, 40, 48),
+    () => flat(8, 55, 40, '#d1478f', 18) + `<path d="M34 15h23v15H43l-5 6v-6h-4z" fill="#fffaf0"/><path d="M39 20h13M39 25h9" stroke="${RD}" stroke-width="2.4"/>` + arrow(1, 38, 50),
+    () => `<path d="M6 32L25 17l19 15z" fill="#b5532a"/><rect x="10" y="32" width="30" height="21" fill="#fffaf0"/><path d="M21 53V41h8v12z" fill="${GD}"/><path d="M44 21l5-7h8l5 7-9 11z" fill="#7ee0ff"/><path d="M44 21h18" stroke-width="1.8"/>`,
+    () => `<path d="M5 40L22 27l17 13z" fill="#dfeaf5"/><rect x="9" y="40" width="26" height="16" fill="#fffaf0"/><circle cx="46" cy="23" r="12" fill="#9fb4c8"/><path d="M42 17h6a3 3 0 0 1 0 6h-6zm0 6h7a3 3 0 0 1 0 6h-7z" fill="none" stroke-width="2.4"/><g fill="#8fd0ff" stroke="none"><circle cx="12" cy="14" r="2.5"/><circle cx="24" cy="9" r="2"/><circle cx="45" cy="47" r="2.5"/><circle cx="56" cy="42" r="2"/></g>`,
+    () => `<path d="M7 27L32 12l25 15v4H7z" fill="${GD}"/><path d="M14 31v17M26 31v17M38 31v17M50 31v17" stroke-width="4.5"/><path d="M7 48h50v7H7z" fill="${CR}"/><circle cx="49" cy="18" r="10" fill="${RD}"/><path d="M45 22l8-8" stroke="#fff" stroke-width="2.6"/><circle cx="45.5" cy="15" r="1.6" fill="#fff" stroke="none"/><circle cx="52.5" cy="21.5" r="1.6" fill="#fff" stroke="none"/>`,
+    () => flat(10, 50, 34, '#b8a98f') + flat(28, 50, 24, '#a89a82') + `<circle cx="50" cy="17" r="7" fill="#ff9d5a"/><g stroke="#8d8577" stroke-width="4.5" fill="none"><path d="M5 27q9-6 18 0t18 0 18 0"/><path d="M5 39q9-6 18 0t18 0 18 0"/><path d="M5 51q9-6 18 0t18 0 18 0"/></g>`,
+    () => `<path d="M20 57V31h24v26z" fill="${RD}"/><path d="M15 27h34v7H15z" fill="${CR}"/><circle cx="32" cy="13" r="7" fill="#f2c79a"/><path d="M22 27c0-5 4-7 10-7s10 2 10 7z" fill="#fff"/><path d="M27 41h10M27 47h10" stroke="#fff" stroke-width="2.6"/><path d="M52 8v18" stroke-width="2.4"/><path d="M52 9h9v5.5h-9z" fill="${RD}"/><path d="M52 14.5h9V20h-9z" fill="#fff"/>`,
+    () => `<path d="M6 20h52v10a5 5 0 0 0 0 9v10H6V39a5 5 0 0 0 0-9z" fill="${GD}"/><text x="32" y="41" font-size="17" font-weight="800" text-anchor="middle" font-family="'Baloo 2',sans-serif" fill="${RD}" stroke="none">8888</text><path d="M13 12l3 4M32 8v5M51 12l-3 4" stroke-width="2.6"/>`,
+    () => `<rect x="9" y="17" width="28" height="23" rx="7" fill="#9fd6e8"/><circle cx="18" cy="28" r="3" fill="${IK}" stroke="none"/><circle cx="28" cy="28" r="3" fill="${IK}" stroke="none"/><path d="M23 17v-6"/><circle cx="23" cy="9" r="2.6" fill="${RD}"/><path d="M13 55c0-8 3-11 10-11s10 3 10 11z" fill="#5a6278"/>` + flat(44, 55, 24, '#f08a24', 13) + arrow(0, 42, 19),
+    () => flat(8, 56, 44, '#f08a24', 18) + `<rect x="33" y="20" width="24" height="31" rx="3" fill="#8b98a1"/><path d="M37 26h16M37 33h16M37 40h16" stroke-width="2.6"/><path d="M36 47q6-7 9 0t10-3" stroke="${RD}" stroke-width="2.8" fill="none"/>`,
+    () => jk(18, 8) + `<circle cx="46" cy="31" r="14" fill="#fffaf0"/><path d="M46 22v9l7 4" stroke="${RD}" stroke-width="3" fill="none"/>`,
+    () => `<path d="M8 55c0-16 8-22 18-22 12 0 14 12 26 9" fill="none" stroke="#e8602f" stroke-width="10"/><path d="M42 40V21a9 9 0 0 1 18 0v6H50" fill="#e8602f"/><circle cx="51" cy="20" r="2.6" fill="${IK}" stroke="none"/><path d="M42 14l-5-6M48 12l-1-7" stroke-width="3"/><path d="M14 45l5-7M24 40l4-7" stroke="${GD}" stroke-width="3"/><path d="M4 57h56" stroke="#2f9e54" stroke-width="4"/>`,
+    () => `<circle cx="27" cy="34" r="19" fill="#a7c14a"/>${[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((k) => { const t = k * 0.628; return `<path d="M${(27 + Math.cos(t) * 17).toFixed(1)} ${(34 + Math.sin(t) * 17).toFixed(1)}l${(Math.cos(t) * 7).toFixed(1)} ${(Math.sin(t) * 7).toFixed(1)}" stroke-width="3"/>`; }).join('')}<path d="M27 15v-6" stroke-width="4"/><circle cx="21" cy="32" r="2.5" fill="${IK}" stroke="none"/><circle cx="33" cy="32" r="2.5" fill="${IK}" stroke="none"/><path d="M21 40q6 5 12 0" fill="none"/>` + arrow(0, 45, 49),
+    () => `<rect x="14" y="6" width="27" height="50" rx="6" fill="#23262f"/><rect x="18" y="12" width="19" height="35" rx="2" fill="#dff4ff"/><path d="M20 30l7.5-7 7.5 7v10H20z" fill="#e23b3b"/><path d="M42 16h16v12h-8l-4 5v-5h-4z" fill="${GD}"/><path d="M47 22h6" stroke-width="2.4"/>`,
+    () => `<path d="M12 24h28l3 31H9z" fill="#ff8fb3"/><path d="M19 24c0-15 14-15 14 0" fill="none" stroke-width="3"/><path d="M40 31h15l2 24H38z" fill="${GD}"/><path d="M43 31c0-10 9-10 9 0" fill="none" stroke-width="2.6"/><path d="M26 33l2.3 4.6 5 .7-3.7 3.5.9 5-4.5-2.3-4.5 2.3.9-5-3.7-3.5 5-.7z" fill="#fff" stroke-width="1.4"/>`,
+  ];
+  const WILD_PIC = {
+    enbloc: () => flat(8, 55, 38, '#d1478f', 17) + flat(27, 55, 29, '#d1478f') + `<path d="M56 57V8H34" stroke="#f0a500" stroke-width="4.5" fill="none"/><path d="M38 8v10" stroke-width="2.2"/><circle cx="38" cy="23" r="5.5" fill="#3c3f4d"/>` + arrow(1, 41, 45),
+    inherit: () => `<rect x="10" y="8" width="44" height="48" rx="5" fill="#b8741c"/><rect x="16" y="14" width="32" height="36" fill="#fff3dc"/><circle cx="32" cy="27" r="8.5" fill="#f2c79a"/><path d="M23.5 25q0-9 8.5-9t8.5 9" fill="none" stroke="#d9dde3" stroke-width="4"/><path d="M28 27h3M33 27h3" stroke-width="2.4"/><path d="M29 32q3 2 6 0" fill="none"/><path d="M18 50c0-9 5-13 14-13s14 4 14 13z" fill="${BL}"/>`,
+    cb: () => `<rect x="13" y="6" width="38" height="52" rx="6" fill="#e9eef1"/><rect x="22" y="14" width="20" height="36" rx="4" fill="#3c3f4d"/><rect x="25" y="32" width="14" height="15" rx="3" fill="${RD}"/><path d="M29 21h6" stroke="#fff" stroke-width="2.8"/>`,
+    bubble: () => flat(16, 50, 27, '#4fb3d9') + flat(32, 50, 37, '#f08a24') + `<circle cx="32" cy="31" r="27" fill="#bfe9ff" fill-opacity=".45"/><path d="M14 24q3-10 12-13" stroke="#fff" stroke-width="4" fill="none"/>`,
+  };
+  const newsPic = (k) => { const f = typeof k === 'number' ? NEWS_PIC[k] : WILD_PIC[k]; return f ? `<svg viewBox="0 0 64 64" aria-hidden="true"><g stroke="${IK}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">${f()}</g></svg>` : svg(ICON.news()); };
+  return { TOKENS, building, token, sqIcon, luck, city, SKIES, die, ICON, svg, ui, UI, face, FACES, look, stamp, newsPic };
 })();

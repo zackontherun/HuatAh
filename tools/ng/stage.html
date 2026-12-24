@@ -1,0 +1,8 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;height:100%;overflow:hidden;background:#222}canvas{position:fixed;inset:0;width:100%;height:100%}</style></head><body><canvas id="gl"></canvas>
+<script src="/three.min.js"></script><script src="/src/engine.js"></script><script src="/src/art.js"></script><script src="/src/scene.js"></script>
+<script>
+// Test stage for the 3D artist: the city without the game's screens. demo(round, seed) plays a real bot game up to that round and shows it.
+const COL=['#e8443a','#8b5cf6','#0ea5a4','#2f6fe0'];
+window.demo=(round=8,seed=5150,tokens=[0,3,1,5])=>{const H=Huat,s=H.newGame({players:tokens.map((t,k)=>({name:'P'+k,kind:'bot',token:t,color:COL[k]})),maxRounds:15,ballot:true,simple:true,powers:false,auctions:false,luck:false},seed);let g=0;while(s.phase!=='over'&&g++<6000&&s.round<round){if(s.phase==='deal')H.answerProposal(s,!!H.botJudge(s,s.proposal).ok);else H.botStep(s);}window.S=s;return s;};
+window.info=(s,i)=>{const H=Huat,q=H.SQ[i],o=s.own[i];return o<0?{color:null,lvl:0,foot:H.BUYABLE(q)?H.fmt(q.price):''}:{color:s.players[o].color,lvl:s.lvl[i],mort:!!s.mort[i],foot:s.mort[i]?'No rent':H.fmt(H.landingRent(s,i,7))};};
+</script></body></html>

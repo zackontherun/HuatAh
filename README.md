@@ -4,15 +4,25 @@ A Singapore property-trading board game for the phone. Climb the ladder from BTO
 
 Play online: https://zackontherun.github.io/HuatAh/
 
-Or open `index.html` (the whole game is one self-contained file).
+The 3D city needs `three.min.js` next to `index.html`. Without it, or on a phone that can't draw 3D, the game falls back to the flat board.
 
-Build from source: `node build.js` bundles `src/` into `dist/index.html`. Tests: `node --test test/*.test.js` (needs `npm install` for happy-dom).
+Build from source: `node build.js` bundles `src/` into `dist/` (`index.html`, `three.min.js` and `version.json`). Tests: `node --test test/*.test.js` (needs `npm install` for happy-dom).
 
 ### Steady rent
 
 Tick **Steady rent** in Custom Game for a 10- or 25-round game. Leave it off for the original rules. In-progress games keep the rules they started with.
 
 Each round ends with a bank payment to every player for their unmortgaged homes. The payment is based on list price, rounded to the nearest $10k per home. A single property earns 1%, a complete set earns 2%, one to four storeys earn 3–6%, and a tower earns 8%. Buildings of three storeys or more charge about 35% less landing rent. News and Huat Hour (the last 3 rounds, 1.5x) affect landing rent only.
+
+## What's new in 3.0
+
+- **The board is a 3D city now.** Every buy, storey and tower goes up in front of you, from morning light to a neon night.
+- **Who owns what, at a glance.** Owned places turn the owner's full colour with one big rent number. The new Board view reads the right way up, with each owner's face on their places. Tap a player to light up only theirs.
+- **Mini games.** Void Deck Dash, Chope! and Lo Hei: everybody plays at once, three times per game, for small cash prizes. Also playable from the home screen, and you can switch them off.
+- **Less waiting.** Bots take their turns together in a quick recap. Knocked out? Skip straight to the results.
+- **Things to earn by playing:** cities, dice and outfits, a seven-day stamp card for the daily challenge, and personal records.
+- **Family mode:** no jackpot and no 4D.
+- **Online:** drop out and you can rejoin your own seat.
 
 ## What's new in 2.3.1
 
@@ -123,6 +133,7 @@ Each round ends with a bank payment to every player for their unmortgaged homes.
 - The host's phone runs the game; everyone else's taps go to the host, and every move is sent back to all phones.
 - If someone leaves, a bot plays for them. If the host drops, the others can finish the game with bots.
 - **Every piece moves at the same speed** now.
+- The 3D city uses [three.js](https://threejs.org) (MIT licence, see `three.LICENSE.txt`).
 - Online play uses [PeerJS](https://peerjs.com) (MIT licence, see `peerjs.LICENSE.txt`) and its free public service to connect phones.
 - When phones can't link directly, online play falls back to [MQTT.js](https://github.com/mqttjs/MQTT.js) (MIT licence, see `mqtt.LICENSE.md`) and the free public relay at shiftr.io.
 
