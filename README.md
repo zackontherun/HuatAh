@@ -14,6 +14,13 @@ Tick **Steady rent** in Custom Game for a 10- or 25-round game. Leave it off for
 
 Each round ends with a bank payment to every player for their unmortgaged homes. The payment is based on list price, rounded to the nearest $10k per home. A single property earns 1%, a complete set earns 2%, one to four storeys earn 3–6%, and a tower earns 8%. Buildings of three storeys or more charge about 35% less landing rent. News and Huat Hour (the last 3 rounds, 1.5x) affect landing rent only.
 
+## What's new in 3.2
+
+- **Void Deck Dash, closer up:** bigger characters, clear lanes, rivals always near you, and a proper estate behind them.
+- **Faces to the camera** in every big moment, on the winner's stage and when a tower goes up.
+- **Money lines that add up:** recaps name every cost, the 4D draw explains itself, and the jackpot shows what 8 8 8 pays.
+- **Smoother camera** through the corners, and opponents take their turns one at a time (3.1.1).
+
 ## What's new in 3.1
 
 - **The uwu bird.** The Asian koel opens every game at first light and calls when you take too long on your turn. Its call is synthesised in the game, following the pitch and timing on public sound charts of wild koels in Singapore. You can switch the alarm off in the menu. Keep tapping the bird and see what happens.

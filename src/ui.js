@@ -1569,7 +1569,7 @@ async function montage(evs, was, yours, more) {
   if (isHuman(S.turn) && S.phase === 'roll') Snd.good();
   after.forEach((e) => {
     if (e.t === 'rumour') { feed('Kopitiam rumour for next round: ' + e.head); if (tracks.length) recapNote('rumour', 'Rumour: ' + e.head); tip('rumour', 'A rumour comes one round before the news, so you can plan. The news bar shows it.'); }
-    if (e.t === 'fourDraw') { e.res.forEach((r) => feed(r.win ? '4D ' + r.num + ' takes ' + fmt(r.win) + ' from the pool!' : '4D ' + r.num + ': ' + r.off + ' away', r.p)); const w = e.res.find((r) => r.win); if (w) recapNote('ticket', S.players[w.p].name + ' won ' + fmt(w.win) + ' at 4D'); }
+    if (e.t === 'fourDraw') { e.res.forEach((r) => feed(r.win ? '4D ' + r.num + ' takes ' + fmt(r.win) + ' from the pool!' : '4D ' + r.num + ': ' + r.off + ' away' + (past9(r.num, e.num) ? ', going past 9999' : ''), r.p)); const w = e.res.find((r) => r.win); if (w) recapNote('ticket', S.players[w.p].name + ' won ' + fmt(w.win) + ' at 4D'); }
   });
   await W(yours || !tracks.length ? 40 : more ? 220 : 200);
 }
@@ -3090,7 +3090,7 @@ function dailyResult() {
 
 // Anonymous play counts (GoatCounter, no cookies, no names). Only on the GitHub site.
 const STATS_ON = /(^|\.)github\.io$/.test(location.hostname) && !/[?&]nostats=1/.test(location.search);
-const APP_VER = '3.1.1';
+const APP_VER = '3.2.0';
 if (STATS_ON) {
   const g = document.createElement('script');
   g.async = true; g.src = 'https://gc.zgo.at/count.js';
