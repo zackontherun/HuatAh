@@ -13,7 +13,7 @@ const names = ['Ah Beng', 'Auntie Mei', 'Uncle Lim', 'You'];
 const nm = (k) => (k === 3 ? 'you' : names[k].split(' ')[1]);
 
 test('recap lines match the change in cash over 200 bot games', () => {
-  let lines = 0, big = 0;
+  let lines = 0, big = 0, others = 0, odd = 0;
   for (let g = 0; g < 200; g++) {
     const s = H.newGame({ players: names.map((name, k) => ({ name, kind: 'bot', token: [3, 1, 2, 0][k], color: '#000' })), maxRounds: 15, botStyle: g % 3 ? 'kiasu' : 'chill', ballot: true, auctions: true, powers: true, chaos: g % 4 === 0, luck: g % 5 !== 0, steady: g % 7 === 0, seed: g + 1 });
     s.seed = 7919 * g + 3;
@@ -31,6 +31,13 @@ test('recap lines match the change in cash over 200 bot games', () => {
         if (!l) return;
         lines++;
         assert.strictEqual(l.all.reduce((a, o) => a + o.amt, 0), d, 'the parts add up: ' + l.text);
+        // what a player reads: named amounts plus 'other' are exactly the change shown, also after rounding for display
+        assert.strictEqual(l.parts.reduce((a, o) => a + o.amt, 0) + l.other, d, 'named plus other: ' + l.text);
+        if (l.other) { others++; assert.ok(l.text.endsWith(fmt(Math.abs(l.other)) + ' in other ' + (l.other > 0 ? 'income' : 'costs')), l.text); }
+        const read = (t) => { const m = /^\$([\d.]+)(M|k)$/.exec(t); return Math.round(m[1] * (m[2] === 'M' ? 1000 : 1)); };
+        const seen = l.parts.reduce((a, o) => a + Math.sign(o.amt) * (o.amt ? read(fmt(Math.abs(o.amt))) : 0), 0) + Math.sign(l.other) * (l.other ? read(fmt(Math.abs(l.other))) : 0);
+        assert.ok(Math.abs(seen - (d ? Math.sign(d) * read(fmt(Math.abs(d))) : 0)) <= 10, 'adds up as shown: ' + l.text + ' = ' + fmt(d));
+        if (seen !== d) odd++;
         l.parts.filter((o) => o.amt).forEach((o) => assert.ok(l.text.includes(fmt(Math.abs(o.amt))), 'the amount is in the line: ' + l.text));
         // every amount of $500k or more is named, paid or received
         l.all.filter((o) => Math.abs(o.amt) >= 500).forEach((o) => { big++; assert.ok(l.parts.includes(o), 'named: ' + o.s); });
@@ -43,5 +50,6 @@ test('recap lines match the change in cash over 200 bot games', () => {
       });
     }
   }
-  assert.ok(lines > 5000 && big > 500, lines + ' lines, ' + big + ' big payments');
+  assert.ok(lines > 5000 && big > 500 && others > 100, lines + ' lines, ' + big + ' big payments, ' + others + ' with other');
+  assert.strictEqual(odd, 0, odd + ' lines are off by rounding');
 });

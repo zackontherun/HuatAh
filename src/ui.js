@@ -1594,7 +1594,7 @@ function rollPop(k, n, dbl) {
 }
 /*RECAP*/
 // What everyone did, built from the money that really moved: one actor per line, the biggest thing first, and the
-// change in cash at the end. Every payment of $500k or more is named. Pure: test/recap.test.js runs it over 200 bot games.
+// change in cash at the end. Every payment of $500k or more is named, and named items plus 'other' are always that change. Pure: test/recap.test.js runs it over 200 bot games.
 // evs: engine events; first: whose turn they start in; nm(k): how to call player k. Gives [{p, net, parts: [{amt, w, s}], text}].
 function recapOf(evs, first, nm, H, fmt) {
   const L = new Map(), line = (p) => { if (!L.has(p)) L.set(p, { p, net: 0, g: new Map(), moved: -1 }); return L.get(p); };
@@ -1642,8 +1642,10 @@ function recapOf(evs, first, nm, H, fmt) {
   });
   return [...L.values()].map((x) => {
     const all = [...x.g.values()].filter((o) => o.amt || o.w).map((o) => ({ amt: o.amt, w: Math.max(Math.abs(o.amt), o.amt ? 0 : o.w), s: o.say(o.amt, o.n), low: o.amt === 0 && o.n > 1 && !o.w })).filter((o) => !o.low).sort((a, b) => b.w - a.w);
-    const parts = all.filter((o, j) => Math.abs(o.amt) >= 500 || j < 2), s = parts.map((o) => o.s);
-    return { p: x.p, net: x.net, all, parts, text: s.length ? s.length > 1 ? s.slice(0, -1).join(', ') + ' and ' + s[s.length - 1] : s[0] : x.moved >= 0 ? 'moved to ' + at(x.moved) : '' };
+    let parts = all.filter((o, j) => Math.abs(o.amt) >= 500 || j < 2), other = 0; const rest = all.filter((o) => o.amt && !parts.includes(o));
+    if (rest.length === 1) parts = parts.concat(rest); else other = rest.reduce((a, o) => a + o.amt, 0); // one more small thing is simply named
+    const s = parts.map((o) => o.s); if (other) s.push((other > 0 ? 'got ' : 'paid ') + $$(other) + ' in other ' + (other > 0 ? 'income' : 'costs'));
+    return { p: x.p, net: x.net, all, parts, other, text: s.length ? s.length > 1 ? s.slice(0, -1).join(', ') + ' and ' + s[s.length - 1] : s[0] : x.moved >= 0 ? 'moved to ' + at(x.moved) : '' };
   });
 }
 /*RECAP END*/
@@ -2878,6 +2880,12 @@ const mgSay = (id, n) => { const u = MG_UNIT[id] || ['point', 'points']; return 
 const mgMine = () => { const b = store.get(MG_BEST); return b && b.v === 1 && b.best ? Object.assign({ won: {} }, b) : { v: 1, best: {}, won: {} }; };
 const mgBest = () => mgMine().best;
 const mgLevels = (id) => ['easy', 'normal', mgMine().won[id] ? 'hard' : 'normal']; // one bot gets good once you have beaten them all
+// Who is good at this one? Dealt from a seed, so the same bot does not win every time and every phone agrees.
+function mgDeal(id, seed) {
+  const l = mgLevels(id); let s = (seed >>> 0) || 1; const r = () => { s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  for (let k = l.length - 1; k > 0; k--) { const j = Math.floor(r() * (k + 1)); [l[k], l[j]] = [l[j], l[k]]; }
+  return l;
+}
 // Keeps the best score of this phone. Returns true for a new best (the first score counts as one).
 function mgKeep(id, n, won) { const b = mgMine(), rec = n > (b.best[id] || 0); if (rec) b.best[id] = n; if (won) b.won[id] = 1; if (rec || won) store.set(MG_BEST, b); return rec; }
 const mgInfo = (id) => mini().list().find((g) => g.id === id) || { id, name: 'Mini game', how: '' };
@@ -2905,7 +2913,7 @@ const mgPrizes = (n) => Array.from({ length: n }, (_, k) => (k === n - 1 ? MG_LA
 function mgSetup(s, on) {
   delete s.minis; if (!on || !mini() || !can3()) return;
   const list = mini().list().map((g) => g.id); if (!firstGame()) for (let k = list.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [list[k], list[j]] = [list[j], list[k]]; }
-  const max = s.maxRounds; s.minis = { list, n: 0, done: 0, at: max ? [3, 7, 11].map((r) => Math.max(2, Math.round(r * max / 15))).map((r) => (r > 3 && r % 4 === 0 ? r - 1 : r)) : null };
+  const max = s.maxRounds; s.minis = { list, seed: (s.seed >>> 0) || 1, n: 0, done: 0, at: max ? [3, 7, 11].map((r) => Math.max(2, Math.round(r * max / 15))).map((r) => (r > 3 && r % 4 === 0 ? r - 1 : r)) : null };
 }
 const mgWanted = (seats) => (seats.filter((x) => x.kind === 'human').length > 1 ? prefs.miniPass === true : prefs.mini !== false);
 const mgAlive = (s) => s.players.map((p, k) => k).filter((k) => !s.players[k].out);
@@ -2947,7 +2955,7 @@ async function miniRound() {
   M.tries = M.round === S.round ? (M.tries || 0) + 1 : 1; M.round = S.round;
   if (M.tries > 2) { M.done = S.round; M.n++; save(); next(); return; } // closed twice in the middle of it: move on
   save(); if (NET) keepRoom(true); clearInterval(idleT); idleT = 0; clearTags(); recapClose(); if (boardOn) seeBoard(false); spotEnd(true);
-  const seats = mgAlive(S), bots = mgLevels(gid); let b = Math.floor(Math.random() * 3);
+  const seats = mgAlive(S), bots = mgDeal(gid, (M.seed || 1) + M.n * 7919 + S.round * 104729); let b = 0;
   const g = { id: gid, round: S.round, seed: 1 + Math.floor(Math.random() * 1e9), seats, lv: seats.map((k) => (person(S, k) ? 'normal' : bots[b++ % 3])) };
   busy = true; theirs = false; rushing = false; S.mini = g; renderActs();
   const live = mgLive = { round: g.round, got: {}, away: {}, t0: Date.now() }, gone = () => id !== runId || !S || mgLive !== live;
@@ -3015,7 +3023,7 @@ const seatTokens = () => { const my = myToken(), used = (prefs.seats || DEF).fil
 async function miniQuick(id) {
   if (!G3) { toast('Getting the city ready...'); if (!(await load3())) { toast('Mini games need the 3D city, and this phone can’t show it right now.'); miniPage(); return; } }
   if (!bodyC.contains('home')) return; // started a board game in the meantime
-  const e = looks().eq, toks = seatTokens(), names = ['You', 'Ah Beng', 'Auntie Mei', 'Uncle Lim'], lv = ['normal', ...mgLevels(id)];
+  const e = looks().eq, toks = seatTokens(), names = ['You', 'Ah Beng', 'Auntie Mei', 'Uncle Lim'], lv = ['normal', ...mgDeal(id, Math.random() * 1e9)];
   const list = names.map((name, k) => ({ name, token: toks[k], color: COLORS[k], outfit: k ? 'none' : e.outfit, human: !k, level: lv[k] }));
   track('mini-' + id, 'Mini game played');
   const r = await mgPlay(id, { players: list, me: 0, seed: 1 + Math.floor(Math.random() * 1e9) }); if (!bodyC.contains('home')) return;
@@ -3343,7 +3351,7 @@ const potSay = () => fmt(disp.pot != null ? disp.pot : S.luck.pot);
 const spinsOf = (p) => S.players[p].spins || 0;
 const cellsHTML = (list) => list.map((k) => `<i>${Art.luck(H.REELS[k])}</i>`).join('');
 const reelsHTML = (r) => `<div class="reels">${r.map((k) => `<div class="reel"><div class="strip">${cellsHTML([k])}</div></div>`).join('')}</div>`;
-const PAYS_HTML = () => `<div class="pays">${H.SPIN_PAYS.map((o) => `<span>${Art.luck(H.REELS[o.sym])}<b>${o.x}x</b></span>`).join('')}</div>`;
+const PAYS_HTML = () => `<div class="pays"><span class="pot8">${Art.luck(H.REELS[0])}<b>Pot</b></span>${H.SPIN_PAYS.map((o) => `<span>${Art.luck(H.REELS[o.sym])}<b>${o.x}x</b></span>`).join('')}</div>`;
 const pct = (x) => (x * 100).toFixed(x * 100 % 1 ? 1 : 0) + '%';
 function renderPot() {
   const el = $('#potSign'); if (!el) return;
@@ -3375,7 +3383,7 @@ function luckSheet() {
     <p class="cabM${a.bad ? ' bad' : a.msg ? ' good' : ''}" aria-live="polite">${esc(a.msg || 'Someone always wins the pot before it reaches ' + fmt(H.POT_CAP) + '.')}</p>
     ${PAYS_HTML()}
     ${prefs.spun ? '' : `<p class="new1">New here? Start with ${fmt(H.SPIN_BETS[0])} and see how. Game money only.</p>`}
-    <div class="bets" role="radiogroup" aria-label="Your bet">${H.SPIN_BETS.map((b) => `<button role="radio" data-bet="${b}" aria-checked="${b === LUCK.bet}"${b > pl.cash ? ' disabled' : ''}><b>${fmt(b)}</b><small>${H.potShare(b) >= 1 ? 'all' : H.potShare(b) >= 0.5 ? 'half' : 'a quarter'}<br>of the pot</small></button>`).join('')}</div><small class="cabN">${kindTxt}</small>
+    <div class="bets" role="radiogroup" aria-label="Your bet">${H.SPIN_BETS.map((b) => `<button role="radio" data-bet="${b}" aria-checked="${b === LUCK.bet}"${b > pl.cash ? ' disabled' : ''}><b>${fmt(b)}</b><small>8 8 8 pays<br>${fmt(Math.round((disp.pot != null ? disp.pot : S.luck.pot) * H.potShare(b) / 10) * 10)}</small></button>`).join('')}</div><small class="cabN">${kindTxt}</small>
     <button class="big spinB" id="spin"${why ? ' disabled' : ''}>${why ? 'Spin' : 'Spin' + (n > 1 ? ' (' + n + ' left)' : '')}</button>${why ? `<small class="whyNot">${why}</small>` : ''}</div>
     <div class="four"><div class="fourH"><b>4D pool ${fmt(H.fourPool(S))}</b><span>${fourWhen()}</span></div>${tix != null
     ? `<div class="slip"><span>Your number</span><b>${esc(tix)}</b></div><small>Good luck. The closest number to the draw takes the pool.</small>`
@@ -3523,10 +3531,13 @@ async function homeShow(e) {
   banner('HUAT AH!', H.say(S.players[e.p].name, 'take') + ' home', 'huat', e.win); face(e.p, 'money');
   await Wread(1500, 1100);
 }
+// 9999 sits next to 0000, so the shorter way can lead past it. Say so wherever that way was used.
+const past9 = (a, b) => H.fourOff(a, b) !== Math.abs(+a - +b);
 // The 4D pool draw: one number rolls out digit by digit, then the bank's number, then who was closest.
 async function fourShow(e) {
   const mine = e.res.filter((r) => isHuman(r.p)), won = e.res.filter((r) => r.win);
-  e.res.forEach((r) => feed(r.win ? '4D ' + r.num + ' takes ' + fmt(r.win) + ' from the pool!' : '4D ' + r.num + ': ' + r.off + ' away', r.p));
+  e.res.forEach((r) => feed(r.win ? '4D ' + r.num + ' takes ' + fmt(r.win) + ' from the pool!' : '4D ' + r.num + ': ' + r.off + ' away' + (past9(r.num, e.num) ? ', going past 9999' : ''), r.p));
+  const round9 = e.res.map((r) => r.num).concat(e.last ? [] : [e.house]).filter((n) => past9(n, e.num));
   if (e.rolled) feed('4D: the bank\'s number ' + e.house + ' was closest. The pool rolls over: ' + fmt(e.poolNow));
   if (!mine.length) { won.forEach((r) => { floatText(r.p, '4D huat!', '#1f7a45'); face(r.p, 'money'); }); await W(500); return; }
   const box = (d) => [...d].map((c) => `<i>${c}</i>`).join('');
@@ -3534,7 +3545,7 @@ async function fourShow(e) {
   openModal(`<div class="sheet fourDraw"><h2>${e.last ? 'Last 4D draw' : '4D draw'}</h2><p class="cabN">Pool ${fmt(e.pool)}. Closest number takes it.</p>
     <div class="prizes"><div class="prize"><small>Number</small><span class="dg" data-k="0">${box('????')}</span></div></div>
     <div class="tix">${e.res.map((r) => `<div class="tk4${isHuman(r.p) ? ' me' : ''}" data-p="${r.p}"><span class="tk">${Art.token(S.players[r.p].token)}</span><span class="dg">${box(r.num)}</span><b class="res"></b></div>`).join('')}
-    ${e.last ? '' : `<div class="tk4 bank"><span class="tk">${Art.ui('bank')}</span><span class="dg">${box(e.house)}</span><b class="res"></b></div>`}</div><div class="row"><button class="big" id="ok" style="visibility:hidden">OK</button></div></div>`);
+    ${e.last ? '' : `<div class="tk4 bank"><span class="tk">${Art.ui('bank')}</span><span class="dg">${box(e.house)}</span><b class="res"></b></div>`}</div>${round9.length ? `<p class="past9" style="visibility:hidden">After 9999 comes 0000 again, so ${round9[0]} is only ${H.fourOff(round9[0], e.num)} away from ${e.num}.</p>` : ''}<div class="row"><button class="big" id="ok" style="visibility:hidden">OK</button></div></div>`);
   const m = modal, sp = Math.max(1, prefs.speed);
   const cells = [...m.querySelectorAll('.prize .dg i')];
   for (let d = 0; d < 4; d++) {
@@ -3548,6 +3559,7 @@ async function fourShow(e) {
     const row = $(`.tk4[data-p="${r.p}"]`, m); if (!row) return;
     $('.res', row).textContent = r.win ? '+' + fmt(r.win) : r.off + ' away'; row.classList.toggle('won', !!r.win);
   });
+  if ($('.past9', m)) $('.past9', m).style.visibility = '';
   const bank = $('.tk4.bank', m); if (bank) { $('.res', bank).textContent = e.houseOff + ' away'; bank.classList.toggle('won', !!e.rolled); }
   const best = mine.slice().sort((a, b) => b.win - a.win)[0];
   if (best.win) { Snd[best.win >= 1000 ? 'jackpot' : 'huat'](); FX.burst(innerWidth / 2, innerHeight / 2, 60, 'coin'); face(best.p, 'money'); if (best.win >= 1000) { FX.fireworks(6); buzz([80, 60, 300]); } $('h2', m).textContent = 'HUAT! You take the pool'; }
