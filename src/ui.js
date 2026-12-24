@@ -41,6 +41,14 @@ function routine(e) {
 }
 
 // ---------------- Sound ----------------
+// Portraits of the 3D characters (src/thumbs.js: Thumbs.face[token][mood]) replace the drawings when they are there.
+const PMOOD = { smug: 'happy', shock: 'cry' }; // moods without a portrait of their own
+const faceSrc = (token, mood = 'neutral') => { const f = typeof Thumbs !== 'undefined' && Thumbs && Thumbs.face && Thumbs.face[token], src = f && (f[mood] || f[PMOOD[mood]] || (mood === 'neutral' && f.happy)); return typeof src === 'string' && src.startsWith('data:image/') ? src : ''; };
+const portrait = (token, mood) => { const src = faceSrc(token, mood); return src ? `<svg viewBox="0 0 100 100" aria-hidden="true" style="border-radius:50%"><image href="${src}" width="100" height="100" preserveAspectRatio="xMidYMid slice"/></svg>` : ''; };
+const drawnToken = Art.token;
+try { Art.token = (i, mood) => portrait(i, mood) || drawnToken(i); } catch (e) { /* drawings it is */ }
+// A drawing that becomes an image itself (a canvas, the demo) must not carry a photo inside: some browsers leave it blank.
+const withDrawings = (f) => { const now = Art.token; Art.token = drawnToken; try { return f(); } finally { Art.token = now; } };
 const Snd = (() => {
   let ctx = null, out = null, wet = null;
   function setup() {
@@ -194,6 +202,18 @@ const Snd = (() => {
     // drumroll building up, then a cymbal crash
     drumroll(len = 1.6) { let t = 0, n = 0; while (t < len) { const g = 0.05 + (t / len) * 0.25; hiss({ at: t, d: 0.03, v: g, f: 1200, q: 0.9, rv: 0.2 }); thump(110, { at: t, d: 0.04, v: g * 0.6 }); t += Math.max(0.028, 0.07 - t * 0.03); n++; } hiss({ at: len + 0.05, d: 1.2, v: 0.35, f: 6000, q: 0.5, type: 'highpass', rv: 0.9 }); thump(80, { at: len + 0.05, d: 0.4, v: 0.4 }); },
     reveal() { bell(784, { d: 0.25, v: 0.08, type: 'triangle', rv: 0.5 }); },
+    // the uwu bird: a short 'ku', then an 'OO' that glides up. Each call a little higher, louder and more urgent (level 1 to 7).
+    koel(level = 1) {
+      if (!ok()) return; const n = Math.max(1, Math.min(7, level)), up = 1 + (n - 1) * 0.035, v = 0.028 + n * 0.011, t = ctx.currentTime + 0.01;
+      const note = (at, d, a, b, vol) => {
+        const o = ctx.createOscillator(), h = ctx.createOscillator(), hg = ctx.createGain(), g = ctx.createGain(), s = t + at; h.frequency.setValueAtTime(a * 2, s); hg.gain.value = 0.05;
+        o.frequency.setValueAtTime(a, s); o.frequency.setValueAtTime(a, s + d * 0.18); o.frequency.exponentialRampToValueAtTime(b, s + d * 0.86); h.frequency.exponentialRampToValueAtTime(b * 2, s + d * 0.86);
+        g.gain.setValueAtTime(0.0001, s); g.gain.exponentialRampToValueAtTime(vol, s + Math.min(0.05, d * 0.3)); g.gain.setValueAtTime(vol, s + d * 0.72); g.gain.exponentialRampToValueAtTime(0.0001, s + d);
+        o.connect(g); h.connect(hg).connect(g); send(g, 0.9); o.start(s); h.start(s); o.stop(s + d + 0.03); h.stop(s + d + 0.03);
+        hiss({ at: at + 0.01, d: d * 0.9, v: vol * 0.35, f: a, sweep: b - a, q: 9, rv: 0.5 });
+      };
+      note(0, 0.13, 900 * up, 960 * up, v * 0.7); note(0.19, 0.44 - n * 0.012, 980 * up, 1500 * up, v);
+    },
     audio: () => (ok() ? { ctx, out } : null), // mini games play through the same speaker chain
     click() { bell(1400, { d: 0.05, v: 0.05, partials: [], rv: 0 }); },
   };
@@ -206,6 +226,7 @@ const FX = (() => {
   if (!cx) return { burst() {}, fireworks() {} };
   let parts = [], raf = 0;
   function size() { const d = Math.min(devicePixelRatio || 1, 2); cv.width = innerWidth * d; cv.height = innerHeight * d; cx.setTransform(d, 0, 0, d, 0, 0); }
+  const show = (on) => { cv.style.visibility = on ? 'visible' : 'hidden'; }; show(false); // an empty layer over the city still costs every frame
   addEventListener('resize', size); size();
   function burst(x, y, n = 40, kind = 'coin') {
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -217,10 +238,11 @@ const FX = (() => {
     if (!raf) raf = requestAnimationFrame(tick);
   }
   function tick() {
-    cx.clearRect(0, 0, innerWidth, innerHeight);
+    show(true); cx.clearRect(0, 0, innerWidth, innerHeight); const spot = G3 ? c3('faceSpot') : null;
     parts = parts.filter((p) => p.life-- > 0);
     parts.forEach((p) => {
       p.vy += 0.35; p.x += p.vx; p.y += p.vy; p.vx *= 0.985; p.rot += 0.2;
+      if (spot && Math.hypot(p.x - spot.x, p.y - spot.y) < spot.r + p.r) return;
       cx.save(); cx.translate(p.x, p.y); cx.globalAlpha = Math.min(1, p.life / 30);
       if (p.kind === 'coin') {
         const w = Math.abs(Math.cos(p.rot)) * p.r + 1;
@@ -230,7 +252,7 @@ const FX = (() => {
       else { cx.rotate(p.rot); cx.fillStyle = p.c; cx.fillRect(-p.r / 2, -p.r / 4, p.r, p.r / 2); }
       cx.restore();
     });
-    raf = parts.length ? requestAnimationFrame(tick) : (cx.clearRect(0, 0, innerWidth, innerHeight), 0);
+    raf = parts.length ? requestAnimationFrame(tick) : (cx.clearRect(0, 0, innerWidth, innerHeight), show(false), 0);
   }
   // fireworks over the city: n rockets, one after another
   function fireworks(n = 5, box = { x: 0, y: 0, w: innerWidth, h: innerHeight }) {
@@ -370,7 +392,7 @@ function load3() {
   const fonts = Promise.race([Promise.all(['800 40px "Baloo 2"', '800 16px Nunito'].map((f) => document.fonts.load(f))).catch(() => {}), sleep(2500)]);
   load3P = Promise.all([lib, fonts]).then(() => {
     const C = window.City || window.__cityCode();
-    if (C.init(gl, { onTile: tap3, onPiece: (k) => { if (S && !rushing && !photo && !modal.classList.contains('show') && !bodyC.contains('home')) spotlight(k); }, onLost: () => flat3('The 3D view stopped, so here is the flat board. Your game is safe.') }) === false) throw new Error('no WebGL');
+    if (C.init(gl, { onTile: tap3, onPiece: (k) => { if (S && !rushing && !photo && !modal.classList.contains('show') && !bodyC.contains('home')) spotlight(k); }, onTap: (x) => { if (x && x.koel && !photo && !modal.classList.contains('show')) koelTap(); }, onLost: () => flat3('The 3D view stopped, so here is the flat board. Your game is safe.') }) === false) throw new Error('no WebGL');
     state3 = 'ready'; G3 = true; insWas = null; bodyC.remove('flat', 'wait3'); bodyC.add('g3');
     c3('pause', !!document.hidden);
     if (S && !bodyC.contains('home')) { enter3(); buildBoard(); rest3(); } else home3();
@@ -414,7 +436,7 @@ function coord(i) {
 }
 const GAP = 2;
 const MINI = { 10: 'Senoko', 23: 'Circle', 25: 'Barrage', 7: 'Kopi', 27: 'Kopi', 31: 'Kena ICT', 34: 'Sentosa', 26: 'R. Valley' };
-H.SQ.forEach((q) => { if (q.short === 'Queenstwn') q.short = 'Queenstown'; }); // printed in full everywhere
+H.SQ.forEach((q) => { q.short = { Queenstwn: 'Queenstown', 'Jurong W': 'Jurong West' }[q.short] || q.short; }); // printed in full everywhere
 const SHORT = (q) => q.short;
 function cellBox(i) { const { r, c } = coord(i); return { x: c * L.cw, y: r * L.ch, w: L.cw, h: L.ch }; }
 function fitText(root) {
@@ -530,7 +552,9 @@ function floatXY(x, y, text, color, cls = '') {
   const f = document.createElement('div'), n = document.querySelectorAll('.float').length; if (n > 5) return;
   f.className = 'float ' + cls; f.textContent = text; f.style.setProperty('--k', color);
   document.body.appendChild(f);
-  const half = f.offsetWidth / 2 + 8; f.style.left = Math.max(half, Math.min(innerWidth - half, x)) + 'px'; f.style.top = Math.max(150, y - (G3 ? n * 32 : 0)) + 'px';
+  const half = f.offsetWidth / 2 + 8, X = Math.max(half, Math.min(innerWidth - half, x)); let Y = Math.max(150, y - (G3 ? 0 : 0));
+  if (G3) { const taken = [...document.querySelectorAll('.float')].filter((q) => q !== f && Math.abs(parseFloat(q.style.left) - X) < half + q.offsetWidth / 2); for (let g = 0; g < 6 && taken.some((q) => Math.abs(parseFloat(q.style.top) - Y) < 30); g++) Y += 32; }
+  f.style.left = X + 'px'; f.style.top = Y + 'px';
   setTimeout(() => f.remove(), 1400);
 }
 
@@ -814,8 +838,8 @@ function players3() {
   if (G3) c3('setLeader', S.turns > 0 ? S.players.findIndex((p, k) => rk[k] === 0) : -1); // a small crown on the richest piece
   const q = $('#round'), left = S.maxRounds ? S.maxRounds - S.round : 0, fin = H.finalRound(S);
   q.classList.toggle('final', fin);
-  q.innerHTML = fin ? `<span class="w">${H.lastRound(S) ? 'Last round' : 'Huat Hour'}</span>${H.HUAT_MULT}x` : `<span class="w">Round</span>${S.maxRounds ? Math.min(S.round, S.maxRounds) + '/' + S.maxRounds : S.round}${S.maxRounds ? `<u style="width:${Math.round(100 * (S.maxRounds - left) / S.maxRounds)}%"></u>` : ''}`;
-  msgFace();
+  q.innerHTML = fin ? `<span class="w">Huat Hour</span>${H.HUAT_MULT}x <s>&middot;</s> ${H.lastRound(S) ? 'Last round' : left + ' left'}` : `<span class="w">Round</span>${S.maxRounds ? Math.min(S.round, S.maxRounds) + '/' + S.maxRounds : S.round}${S.maxRounds ? `<u style="width:${Math.round(100 * (S.maxRounds - left) / S.maxRounds)}%"></u>` : ''}`;
+  msgFace(); fitBar();
 }
 function msgFace() { const who = $('#msg .who'), k = msgK != null ? msgK : actorNow(), p = S && S.players[k]; if (who && p && who.dataset.k !== String(p.token)) { who.dataset.k = p.token; who.innerHTML = Art.token(p.token); } }
 // "Paid $1.89M rent" says who paid: the name goes in front of what they did.
@@ -1057,8 +1081,10 @@ function chipPos(k) {
   return { x: innerWidth / 2, y: innerHeight / 2 }; // the board is gone (back at the home screen)
 }
 function floatText(k, text, color) {
-  const at = G3 && c3('screen', k), { x, y } = at && at.on ? { x: at.x, y: at.y - 26 } : chipPos(k);
-  floatXY(x, y + (G3 && !(at && at.on) ? 124 : 0), text, color, text.length > 8 ? 'tag2' : '');
+  const at = G3 && c3('screen', k), big = text.length > 8 ? 'tag2' : '';
+  if (!G3) { const { x, y } = at && at.on ? { x: at.x, y: at.y - 26 } : chipPos(k); floatXY(x, y, text, color, big); return; }
+  const hud = $('#hudT'), low = (hud ? hud.getBoundingClientRect().bottom : 150) + 92, card = chipPos(k); // it rises 62 px: start low enough to end under the bar
+  if (at && at.on && at.y - 26 > low) floatXY(at.x, at.y - 26, text, color, big); else floatXY(card.x, low, text, color, big);
 }
 let banT = 0;
 function hideBanner() { clearTimeout(banT); const b = $('#banner'); if (b) b.className = ''; }
@@ -1069,7 +1095,8 @@ function calm3() {
 }
 function banner(text, sub, kind, amt) {
   const b = $('#banner'), am = b.querySelector('i'), t = b.querySelector('b'), ic = b.querySelector('u'), lk = LOOKB[text] || [kind === 'huat' && amt ? 'rays' : '', ''];
-  talkOff(); toastOff(); b.className = ''; void b.offsetWidth;
+  if (/^huat ah!$/i.test(text)) text = 'HUAT AH!';
+  if (G3) tipHold(); talkOff(); toastOff(); b.className = ''; void b.offsetWidth;
   am.style.display = amt ? '' : 'none'; if (amt) { am.textContent = fmt(0); countUp(am, amt, 120, 700 / Math.min(prefs.speed, 4)); }
   t.textContent = text; b.querySelector('span').textContent = sub || ''; b.querySelector('span').style.display = sub ? '' : 'none';
   if (ic) { ic.innerHTML = G3 && lk[1] ? Art.ui(lk[1]) : ''; ic.style.display = G3 && lk[1] ? '' : 'none'; }
@@ -1101,7 +1128,10 @@ function slip(icon, title, text, kind) {
 }
 function toastOff() { clearTimeout(slip.t); const s = $('#slip'), t = $('#toast'); if (s) s.className = ''; if (t) t.classList.remove('on'); }
 // A staged scene in the city: the two pieces act it out. Resolves when the acting is done.
-const act3 = (type, o, ms = 3400) => { if (!G3 || !window.City || !City.moment) return null; const p = c3('moment', type, o); if (!p || !p.then) return null; theirs = true; view3 = 'moment'; rushHint(); return hold3(p, ms); };
+const act3 = (type, o, ms = 3400) => { if (!G3 || !window.City || !City.moment) return null; const p = c3('moment', type, o); if (!p || !p.then) return null; theirs = true; view3 = 'moment'; rushHint(); return onStage(hold3(p, ms)); };
+// While something is acted out the bottom bar is gone, so 'Tap to skip' never sits on a button. next() always brings it back.
+let stageNo = 0;
+function onStage(p) { const n = ++stageNo; bodyC.add('acting'); p.then(() => { if (n === stageNo) bodyC.remove('acting'); }); return p; }
 function shake(n = 0.35) { if (G3) c3('shake', n); const a = $('#stage'); a.classList.remove('shake'); void a.offsetWidth; a.classList.add('shake'); }
 function growAt(i) { if (G3) { boom3(i, 26); return; } const c = $('#c' + i); if (!c) return; c.classList.remove('grow'); void c.offsetWidth; c.classList.add('grow'); const r = c.getBoundingClientRect(); FX.burst(r.left + r.width / 2, r.bottom - 6, 8, 'confetti'); }
 function pulse(i) { if (G3) { c3('pulse', i); return; } const c = $('#c' + i); if (!c) return; c.classList.remove('pulse'); void c.offsetWidth; c.classList.add('pulse'); }
@@ -1178,6 +1208,7 @@ async function play(ev) {
   lastRent = null;
   if (G3) { PEND3 = new Map(); ev.forEach((e) => { if (e.t === 'build') { if (!PEND3.has(e.i)) PEND3.set(e.i, []); PEND3.get(e.i).push({ lvl: e.lvl, down: !!e.down }); } }); }
   msgK = null; if (G3) msg('');
+  carry(ev);
   try { await playAll(ev); } finally { PEND3 = null; fastNow = false; msgK = null; pace3(); }
 }
 async function playAll(ev) {
@@ -1225,7 +1256,7 @@ async function playAll(ev) {
         const me = isHuman(S.turn), txt = String(e.text), amt = lastCash(ev, e, S.turn);
         if (e.payday && me) tip('payday', e.jackpot ? 'Landing right on Payday pays double. Huat!' : 'You collect ' + fmt(H.PAYDAY) + ' every time you pass Payday. Land right on it for double!');
         if (!G3) {
-          if (e.shake && lastRent && !isHuman(lastRent.p) && isHuman(lastRent.to)) banner('Huat Ah!', H.say(S.players[lastRent.to].name, 'collect') + ' ' + fmt(lastRent.amt) + ' rent', 'huat');
+          if (e.shake && lastRent && !isHuman(lastRent.p) && isHuman(lastRent.to)) banner('HUAT AH!', H.say(S.players[lastRent.to].name, 'collect') + ' ' + fmt(lastRent.amt) + ' rent', 'huat');
           else { banner(e.text, e.sub, e.kind); if (e.shake) shake(); if (e.kind === 'huat') botSay(S.turn, 'huat'); }
           await W(1150); break;
         }
@@ -1240,15 +1271,15 @@ async function playAll(ev) {
       case 'set': {
         if (isHuman(e.p)) note3('set');
         const isM = e.g === 'MRT', gname = isM ? 'all 4 MRT lines' : H.GROUPS[e.g].name;
-        if (G3) { look3('over'); FX3(4); }
         renderCells();
         const cells = isM ? H.SQ.filter((x) => x.type === 'mrt').map((x) => x.i) : H.GROUP_SQ[e.g];
+        const scE = G3 ? act3('estate', { k: e.p, i: cells[Math.floor(cells.length / 2)] }, 5200) : null; if (G3) { if (!scE) look3('over'); FX3(4); }
         cells.forEach((i, n) => setTimeout(() => { pulse(i); if (G3) boom3(i, 30); const c = $('#c' + i); if (c) { const r = c.getBoundingClientRect(); FX.burst(r.left + r.width / 2, r.top + r.height / 2, 14, 'coin'); } }, n * 120));
         if (G3) await W(isHuman(e.p) ? 650 : 350); banner(isM ? 'MRT Tycoon!' : 'Estate Boss!', H.say(S.players[e.p].name, 'own') + ' ' + gname + '. Rent doubled!', 'huat');
         feed((isM ? 'MRT Tycoon: owns ' : 'Estate Boss: owns ') + gname, e.p);
         botSay(e.p, 'boss', true); face(e.p, 'win');
         if (isHuman(e.p)) tip('set', 'Owning the whole set doubles its rent. Tap Property to build storeys for even more.');
-        await W(G3 && !isHuman(e.p) ? 950 : 1500); if (G3 && isHuman(e.p) && cells.length) { look3('tile', { i: cells[Math.floor(cells.length / 2)] }); await W(1100); } break; // admire it for a second
+        await W(G3 && !isHuman(e.p) ? 950 : 1500); if (scE) await scE; else if (G3 && isHuman(e.p) && cells.length) { look3('tile', { i: cells[Math.floor(cells.length / 2)] }); await W(1100); } break; // admire it for a second
       }
       case 'mini': await miniShow(e); break;
       case 'news': Snd.news(); feed('News: ' + e.head); tip('news', 'News hits every 3 rounds. The news bar shows what it changed.'); if (G3) { const g = (H.NEWS[e.idx] || {}).g; look3('over'); renderCells(); if (g) c3('spotlight', g.flatMap((x) => H.GROUP_SQ[x])); } await showNews(e); c3('spotlight', null); renderTicker(); renderCells(); renderSpot(); break;
@@ -1298,7 +1329,7 @@ async function playAll(ev) {
         if (G3) skyWas = 'night';
         renderCells(); renderPlayers(); // night falls over the city
         Snd.news(); banner('Huat Hour!', last + ': all landing rent is 1.5x', 'huat'); shake();
-        if (G3) { theirs = true; rushHint(); const show = c3('huatHour'); if (show && show.then) { view3 = 'over'; recapClose(); await hold3(show, 7000); hideBanner(); break; } look3('over'); FX3(8); } else { const b = $('#mid').getBoundingClientRect(); FX.fireworks(6, { x: b.left, y: b.top, w: b.width, h: b.height }); }
+        if (G3) { theirs = true; rushHint(); const show = c3('huatHour'); if (show && show.then) { view3 = 'over'; recapClose(); await onStage(hold3(show, 7000)); hideBanner(); break; } look3('over'); FX3(8); } else { const b = $('#mid').getBoundingClientRect(); FX.fireworks(6, { x: b.left, y: b.top, w: b.width, h: b.height }); }
         await W(2900);
         break;
       }
@@ -1354,7 +1385,7 @@ async function playAll(ev) {
         const side = (sqs, cash) => sqs.map((i) => H.SQ[i]).map(SHORT).concat(cash ? [fmt(cash)] : []).join(' + ') || 'nothing';
         const a = S.players[e.o.from].name, z = S.players[e.o.to].name;
         const line = a + ' gave ' + side(e.o.give, e.o.cashGive) + ' to ' + (z === 'You' ? 'you' : z) + ' for ' + side(e.o.get, e.o.cashGet);
-        feed(line, e.o.from); if (G3) look3('over'); renderCells(); [...e.o.give, ...e.o.get].forEach(pulse); msg(line + '.'); Snd.good(); await Wread(1100, 900); break;
+        feed(line, e.o.from); if (G3) look3('city'); renderCells(); [...e.o.give, ...e.o.get].forEach(pulse); msg(line + '.'); Snd.good(); await Wread(1100, 900); break;
       }
       case 'bankrupt': lastOut = e.p; feed('Went bankrupt', e.p); botSay(e.p, 'broke', true); face(e.p, 'dead'); S.players.forEach((o, j) => { if (j !== e.p && !o.out) face(j, 'laugh'); }); renderPlayers(); placeAll(); renderCells(); break;
       case 'log': if (/No storeys, no cooling/.test(e.text)) e.text = H.say(S.players[S.turn].name, 'pay') + ' $0. No storeys, no tax. Heng ah.'; msg(e.text); feed(e.text); if (e.noRent != null) { pulse(e.noRent); floatAt(e.noRent, 'No rent', '#2f7de1'); await W(1100); } else await W(500); break;
@@ -1457,6 +1488,33 @@ function stepBot(s) {
   const k = actorOf(s), real = s.players[k].kind; s.players[k].kind = 'bot'; // a person who is away gets a bot for this turn only
   try { return H.botStep(s) || []; } finally { s.players[k].kind = real; }
 }
+// ---------------- Fair trades ----------------
+// Two bots swapping a place that finishes a set used to decide the game before anyone could react: in 2,000 bot games it
+// happened before round 4 in 7 out of 10, and that player won 3 out of 4. So bots hold such trades back until round 4,
+// and from then on you may match the price first. The rules in engine.js stay as they are: a bot simply does not ask yet.
+const TRADE_FROM = 4;
+// The trade this bot is about to make with another bot, if it finishes a set for either of them.
+function setTradeAhead(s) {
+  if (s.phase !== 'roll' || s.tradeTurn === s.turns) return null;
+  const c = clone(s), ev = stepBot(c), t = ev.find((e) => e.t === 'trade');
+  return t && ev.some((e) => e.t === 'set') && !person(s, t.o.from) && !person(s, t.o.to) ? t.o : null;
+}
+// Your price to get there first: what the seller asks, and never less than the bot pays.
+function matchOffer(s, o) {
+  if (NET || !G3) return null; const l = s.players.map((p, k) => k).filter((k) => person(s, k) && !s.players[k].out); if (l.length !== 1) return null;
+  const k = l[0], key = o.from + ':' + o.get[0]; if (!o.get.length || (s.matchNo && s.matchNo[key]) || (s.matchAt && s.round - s.matchAt < 2)) return null;
+  const twin = o.give.length && H.completesFor(s, o.give, o.to), m = { from: k, to: o.to, give: [], get: o.get.slice(), cashGive: o.cashGive + o.give.reduce((v, i) => v + Math.round(H.SQ[i].price * (twin ? 2.6 : 1.1) / 50) * 50, 0), cashGet: 0 };
+  for (let n = 0; n < 6; n++) { if (m.cashGive > s.players[k].cash - 500 || !H.tradeValid(s, m)) return null; const r = H.botJudge(s, m); if (r.ok) return { m, o, key, k }; m.cashGive += Math.max(50, Math.ceil((r.ask || 50) / 50) * 50); }
+  return null;
+}
+function matchSheet(x) {
+  return new Promise((res) => {
+    const a = S.players[x.o.from], b = S.players[x.o.to], q = H.SQ[x.o.get[0]], pays = x.o.give.map((i) => H.SQ[i].name).concat(x.o.cashGive ? [fmt(x.o.cashGive)] : []).join(' and '), g = q.type === 'prop' ? H.GROUPS[q.group].name : 'the set', done = (v) => { closeModal(); res(v); };
+    soft(false); look3('tile', { i: q.i });
+    openModal(`<div class="sheet"><h2 class="sh2"><span class="tk">${Art.token(a.token)}</span><span>${esc(a.name)} wants ${esc(q.name)}<small>Get there first?</small></span></h2><div class="swapv"><div><small>${esc(nick(a.name))} offers ${esc(nick(b.name))}</small><b>${esc(pays)}</b><small>and finishes ${esc(g)}</small></div>${Art.ui('swap')}<div><small>You pay ${esc(nick(b.name))}</small><b>${fmt(x.m.cashGive)}</b><small>and ${esc(q.short)} is yours</small></div></div><p class="mgH">You have ${fmt(S.players[x.k].cash)}.</p><div class="row foot"><button class="alt" id="mtN">Let it go</button><button class="big" id="mtY" style="flex-grow:2">Pay ${fmt(x.m.cashGive)}</button></div></div>`, (m) => { $('#mtY', m).onclick = () => { Snd.stamp(); done(true); }; $('#mtN', m).onclick = () => { Snd.click(); done(false); }; });
+    Snd.news();
+  });
+}
 async function botsGo() {
   if (busy || !S) return;
   if (!NET && G3 && overlay3()) { clearTimeout(botTimer); botTimer = setTimeout(botsGo, 300); return; } // someone is studying the board: wait
@@ -1464,6 +1522,9 @@ async function botsGo() {
   let cur = S, big = null, turns = 0;
   for (let n = 0; n < 90 && cur.phase !== 'over'; n++) {
     if (!botPlays(cur, actorOf(cur)) || (n && miniDue(cur))) break;
+    const deal = setTradeAhead(cur);
+    if (deal && cur.round < TRADE_FROM) { cur = clone(cur); cur.tradeTurn = cur.turns; } // too early: play on without it
+    else if (deal) { const x = matchOffer(cur, deal); if (x) { big = { match: x }; break; } }
     const nx = clone(cur), ev = stepBot(nx);
     if (loud(ev, cur, nx) || (!ev.length && nx.phase === cur.phase && nx.turn === cur.turn)) { big = { ev, S: nx }; break; }
     quiet.push(...ev); cur = nx; turns += ev.filter((e) => e.t === 'turn').length;
@@ -1472,7 +1533,11 @@ async function botsGo() {
   const id = runId; theirs = true; rushing = false; busy = true; clearTags(); renderActs(); if (G3 && $('#msg').classList.contains('hot')) msg('');
   try {
     if (quiet.length) { S = cur; if (NET && NET.host) netBcast({ t: 'mon', ev: quiet, was, S }); await montage(quiet, was, !big && isHuman(actorOf(cur)) && cur.phase === 'roll' && !miniDue(cur), !!big); if (id !== runId || !S) return; sync(); if (!G3) renderAll(); }
-    if (big) { S = big.S; seatKinds(); if (NET && NET.host) netBcast({ t: 'ev', ev: big.ev, S }); await play(big.ev); }
+    if (big && big.match) {
+      const x = big.match; S = clone(cur); S.matchAt = S.round; renderAll(); const yes = await matchSheet(x); if (id !== runId || !S) return;
+      let ev; if (yes) { S.tradeTurn = S.turns; ev = H.applyTrade(S, x.m); } else { (S.matchNo = S.matchNo || {})[x.key] = 1; ev = stepBot(S); }
+      await play(ev);
+    } else if (big) { S = big.S; seatKinds(); if (NET && NET.host) netBcast({ t: 'ev', ev: big.ev, S }); await play(big.ev); }
   } finally {
     if (id !== runId || !S) return;
     stageOff(); busy = false; rushing = false; pace3(); sync(); renderAll(); placeAll(); save(); early = false; const q = queued; queued = null; next(); if (q && !busy && isHuman(actorNow())) q();
@@ -1483,7 +1548,7 @@ const ROUND_EV = new Set(['newsEnd', 'rumour', 'fourDraw', 'lateSpins']);
 let MONT = null; // the players hopping right now
 async function montage(evs, was, yours, more) {
   const id = runId;
-  const tracks = [], after = []; let cur = null, p = was.turn;
+  const tracks = [], after = []; let cur = null, p = was.turn; if (CARRY.p !== p) CARRY = { p, ev: [] };
   evs.forEach((e) => {
     if (e.t === 'turn') { p = e.p; cur = null; return; }
     if (ROUND_EV.has(e.t)) { after.push(e); return; }
@@ -1495,11 +1560,11 @@ async function montage(evs, was, yours, more) {
     MONT = new Set(tracks.map((t) => t.p));
     PEND3 = new Map(); evs.forEach((e) => { if (e.t === 'build') { if (!PEND3.has(e.i)) PEND3.set(e.i, []); PEND3.get(e.i).push({ lvl: e.lvl, down: !!e.down }); } });
     if (G3) { c3('hideDice'); c3('reach', null); look3('montage', { ks: [...MONT] }); players3(); }
-    recapOpen(tracks); if (yours) nap(650 / Math.min(prefs.speed, 4)).then(() => { if (busy && MONT && id === runId && !rushing) { early = true; renderActs(); } });
-    try { await Promise.all(tracks.map(async (t, n) => { await W(20 + n * 110); await track3(t, id, more); if (id === runId && S) recapLine(t, n); })); }
+    const plan = recapPlan(tracks), done = [], shown = []; recapOpen(plan); if (yours) nap(650 / Math.min(prefs.speed, 4)).then(() => { if (busy && MONT && id === runId && !rushing) { early = true; renderActs(); } });
+    try { await Promise.all(tracks.map(async (t, n) => { await W(20 + n * 110); await track3(t, id, more); if (id === runId && S) { done[n] = 1; tracks.forEach((_, q) => { if (!shown[q] && done.slice(0, q + 1).filter(Boolean).length === q + 1) { shown[q] = 1; recapLine(plan, q); } }); } })); }
     finally { PEND3 = null; MONT = null; early = false; }
   }
-  if (id !== runId || !S) return;
+  carry(evs); if (id !== runId || !S) return;
   if (isHuman(S.turn) && S.phase === 'roll') Snd.good();
   after.forEach((e) => {
     if (e.t === 'rumour') { feed('Kopitiam rumour for next round: ' + e.head); if (tracks.length) recapNote('rumour', 'Rumour: ' + e.head); tip('rumour', 'A rumour comes one round before the news, so you can plan. The news bar shows it.'); }
@@ -1534,47 +1599,85 @@ function rollPop(k, n, dbl) {
   const c = $('#pl' + k); if (!c) return; const old = $('.rollB', c); if (old) old.remove();
   const d = document.createElement('span'); d.className = 'rollB' + (dbl ? ' dbl' : ''); d.innerHTML = Art.ui('die') + '<b>' + n + '</b>'; c.appendChild(d); setTimeout(() => d.remove(), 1900 / Math.min(prefs.speed, 2));
 }
-// What someone did in their turn, in a few plain words.
-const placeN = (i) => (H.SQ[i].name.length > 14 ? H.SQ[i].short : H.SQ[i].name); // recap lines stay short
-function recapText(t) {
-  const out = [], add = (w, s) => out.push({ w, s, n: out.length }), nm = (k) => (S.players[k].name === 'You' ? 'you' : isHuman(k) ? S.players[k].name : nick(S.players[k].name)), built = new Map();
-  let last = null, sold = 0;
-  t.ev.forEach((e) => {
-    if (e.t === 'dice' && e.risk && !e.risk.hit && e.risk.miss && isHuman(e.risk.miss.to) && e.risk.miss.by <= 2) add(6, 'missed your ' + placeN(e.risk.miss.i) + ' by ' + e.risk.miss.by + (e.risk.miss.by === 1 ? ' step' : ' steps'));
-    else if (e.t === 'move') last = e.to;
-    else if (e.t === 'bought') add(9, 'bought ' + placeN(e.i));
-    else if (e.t === 'aucEnd' && e.p >= 0) add(9, (e.p === t.p ? 'won ' : nm(e.p) + ' won ') + placeN(e.i) + ' at auction');
-    else if (e.t === 'build') { if (e.down) sold++; else built.set(e.i, (built.get(e.i) || 0) + 1); }
-    else if (e.t === 'rent') add(7, 'paid ' + nm(e.to) + ' ' + fmt(e.amt) + ' rent');
-    else if (e.t === 'trade') add(8, 'traded with ' + nm(e.o.from === t.p ? e.o.to : e.o.from));
-    else if (e.t === 'gambleResult' && e.yes) add(6, e.won ? 'won ' + fmt(e.prize) + ' on a lobang' : 'lost ' + fmt(e.cost) + ' on a lobang');
-    else if (e.t === 'spin') add(e.win ? 5 : 4, e.win ? 'won ' + fmt(e.win) + ' at the machine' : e.item ? 'got three kopi at the machine' : 'lost ' + fmt(e.bet) + ' at the machine');
-    else if (e.t === 'bigFlip') add(6, e.won ? 'went big and doubled it' : 'went big and lost it all');
-    else if (e.t === 'angpick') add(3, 'got ' + fmt(e.amt) + ' from the hawker uncle');
-    else if (e.t === 'sab') add(7, e.to != null && e.to >= 0 && e.to !== t.p ? 'played ' + e.name + ' on ' + nm(e.to) : 'played ' + e.name);
-    else if (e.t === 'useItem') add(5, 'used ' + e.name);
-    else if (e.t === 'stall') add(4, e.grab ? 'took a Grab' : 'waited for the train');
-    else if (e.t === 'banner' && e.text === 'Kena ICT!') add(8, 'kena ICT, off to Tekong');
-    else if (e.t === 'banner' && /Book out|Exempted/.test(e.text)) add(5, 'left Tekong');
-    else if (e.t === 'banner' && e.payday) add(2, 'collected Payday');
-    else if (e.t === 'log' && /stay/.test(e.text)) add(3, 'is stuck in Tekong');
-    else if (e.t === 'cash' && e.d <= -500 && last != null && H.SQ[last].type === 'tax') add(3, 'paid ' + fmt(-e.d) + ' ' + placeN(last).replace(' Gantry', ''));
-    else if (e.t === 'card') { const i = t.ev.indexOf(e), c = t.ev.slice(i + 1).find((x) => x.t === 'cash' && x.p === t.p); if (c) add(3, (c.d > 0 ? 'drew +' : 'drew -') + fmt(Math.abs(c.d)) + ' from ' + (e.deck === 'ang' ? 'an ang bao' : 'Kopi Talk')); }
+/*RECAP*/
+// What everyone did, built from the money that really moved: one actor per line, the biggest thing first, and the
+// change in cash at the end. Every payment of $500k or more is named. Pure: test/recap.test.js runs it over 200 bot games.
+// evs: engine events; first: whose turn they start in; nm(k): how to call player k. Gives [{p, net, parts: [{amt, w, s}], text}].
+function recapOf(evs, first, nm, H, fmt) {
+  const L = new Map(), line = (p) => { if (!L.has(p)) L.set(p, { p, net: 0, g: new Map(), moved: -1 }); return L.get(p); };
+  const $$ = (n) => fmt(Math.abs(n)), place = (n) => { const q = H.SQ.find((x) => x.name === n); return q && q.name.length > 14 ? q.short : n; }, at = (i) => place(H.SQ[i].name);
+  const put = (p, key, amt, say, w) => { const g = line(p).g, o = g.get(key) || { amt: 0, n: 0, say, w: 0 }; o.amt += amt; o.n++; o.say = say; o.w = Math.max(o.w, w || 0); g.set(key, o); };
+  const swaps = new Set(); let cur = first, deck = '', deal = null; const rent = {};
+  const twin = (e, j) => { for (let k = j + 1; k < evs.length && k < j + 4; k++) if (evs[k].t === 'trade') return evs[k].o; return deal; };
+  evs.forEach((e, j) => {
+    const p = e.p;
+    if (e.t === 'turn') { cur = p; return; }
+    if (e.t === 'move') line(p).moved = e.to;
+    else if (e.t === 'card') deck = e.deck;
+    else if (e.t === 'rent') rent[H.SQ[e.i].name] = e;
+    else if (e.t === 'trade') { deal = e.o; [[e.o.from, e.o.to], [e.o.to, e.o.from]].forEach(([a, b]) => { if (!swaps.has(a + '-' + b)) put(a, 'swap' + b, 0, () => 'swapped places with ' + nm(b), 900); swaps.add(a + '-' + b); }); }
+    else if (e.t === 'sab') put(p, 'sab' + j, 0, () => 'played ' + e.name + (e.to != null && e.to >= 0 && e.to !== p ? ' on ' + nm(e.to) : ''), 700);
+    else if (e.t === 'stall' && !e.grab) put(p, 'stall', 0, () => 'waited for the train', 300);
+    else if (e.t === 'banner' && e.text === 'Kena ICT!') put(cur, 'ict', 0, () => 'kena ICT, off to Tekong', 800);
+    else if (e.t === 'log' && /stay/.test(e.text)) put(cur, 'stay', 0, () => 'is stuck in Tekong', 300);
+    else if (e.t === 'dice' && e.risk && !e.risk.hit && e.risk.miss && nm(e.risk.miss.to) === 'you' && e.risk.miss.by <= 2) put(p, 'miss', 0, () => 'missed your ' + at(e.risk.miss.i) + ' by ' + e.risk.miss.by + (e.risk.miss.by === 1 ? ' step' : ' steps'), 850);
+    if (e.t !== 'cash' || !e.d) return;
+    const r = String(e.reason || ''), d = e.d, up = d > 0; line(p).net += d; let m;
+    if ((m = /^Rent for (.+)$/.exec(r))) { const x = rent[m[1]] || {}; if (up) put(p, 'rin' + x.p, d, (a) => 'collected ' + $$(a) + ' rent' + (x.p != null ? ' from ' + nm(x.p) : '')); else put(p, 'rent' + x.to, d, (a) => 'paid ' + (x.to != null ? nm(x.to) + ' ' : '') + $$(a) + ' rent'); }
+    else if ((m = /^Bought (.+)$/.exec(r))) put(p, r, d, (a) => 'bought ' + place(m[1]) + ' for ' + $$(a));
+    else if ((m = /^Auction: (.+)$/.exec(r))) put(p, r, d, (a) => 'won ' + place(m[1]) + ' at auction for ' + $$(a), 1200);
+    else if ((m = /^Built on (.+)$/.exec(r))) { const k = 'built', o = line(p).g.get(k), where = o ? o.where : new Set(); where.add(m[1]); put(p, k, d, (a, n) => 'built ' + (n === 1 ? 'a storey' : n + ' storeys') + (where.size === 1 ? ' at ' + place([...where][0]) : '') + ' for ' + $$(a), 1000); line(p).g.get(k).where = where; }
+    else if (/^Sold storey/.test(r)) put(p, 'sold', d, (a, n) => 'sold ' + (n === 1 ? 'a storey' : n + ' storeys') + ' for ' + $$(a));
+    else if ((m = /^Mortgaged (.+)$/.exec(r))) put(p, 'mort', d, (a, n) => 'mortgaged ' + (n === 1 ? place(m[1]) : n + ' places') + ' for ' + $$(a));
+    else if ((m = /^Redeemed (.+)$/.exec(r))) put(p, 'redeem', d, (a, n) => 'cleared ' + (n === 1 ? 'the mortgage on ' + place(m[1]) : n + ' mortgages') + ' for ' + $$(a));
+    else if (r === 'Trade') { const o = twin(e, j), b = o ? (o.from === p ? o.to : o.from) : null, who = b != null ? nm(b) : 'someone'; swaps.add(p + '-' + b); line(p).g.delete('swap' + b); put(p, 'trade' + b, d, (a) => (a < 0 ? 'paid ' + who + ' ' + $$(a) + ' in a trade' : 'got ' + $$(a) + ' from ' + who + ' in a trade'), 900); }
+    else if (r === 'Payday' || r === 'COE Payday bonus') put(p, 'payday', d, (a) => 'collected ' + $$(a) + ' at Payday');
+    else if (r === 'Tenants' || r === 'Lease income') put(p, 'tenants', d, (a) => 'got ' + $$(a) + ' from tenants');
+    else if (r === 'Jackpot machine') put(p, 'jack', d, (a) => (a > 0 ? 'won ' : 'lost ') + $$(a) + ' at the jackpot machine', 200);
+    else if (r === '4D ticket') put(p, '4d', d, (a) => 'bought a 4D number for ' + $$(a));
+    else if (r === '4D pool') put(p, '4dw', d, (a) => 'won ' + $$(a) + ' at 4D', 600);
+    else if (r === 'Card') { const k = deck; put(p, 'card' + k, d, (a) => (a > 0 ? 'got ' : 'lost ') + $$(a) + (k === 'ang' ? (a > 0 ? ' from an ang bao' : ' to an ang bao') : (a > 0 ? ' from Kopi Talk' : ' to Kopi Talk')), 200); }
+    else if (r === 'Lobang') put(p, 'lobang', d, (a) => (a > 0 ? 'made ' : 'lost ') + $$(a) + ' on a lobang', 500);
+    else if (r === 'Taxman Visit' || r === 'IRAS special tax') put(p, 'tax' + up, d, (a) => (a > 0 ? 'got ' + $$(a) + ' from the taxman' : 'paid the taxman ' + $$(a)));
+    else if (r === 'Gift') put(p, 'gift' + up, d, (a) => (a > 0 ? 'got ' + $$(a) + ' in gifts' : 'gave ' + $$(a) + ' in gifts'));
+    else if (r === 'COE bid') put(p, r, d, (a) => 'paid ' + $$(a) + ' for a COE');
+    else if (r === 'Hawker ang bao') put(p, r, d, (a) => 'got ' + $$(a) + ' from the hawker uncle');
+    else if (r === 'ERP Gantry' || r === 'GST') put(p, r, d, (a) => 'paid ' + $$(a) + ' ' + r.replace(' Gantry', ''));
+    else if (r === 'Book out of Tekong') put(p, r, d, (a) => 'paid ' + $$(a) + ' to leave Tekong');
+    else if (r === 'Grab ride') put(p, r, d, (a) => 'took a Grab for ' + $$(a));
+    else put(p, r + up, d, (a) => (a > 0 ? 'got ' : 'paid ') + $$(a) + (r === 'News' ? ' in the news' : r === 'Dad' ? ' from Dad' : r ? ' (' + r + ')' : ''));
   });
-  if (built.size) { const n = [...built.values()].reduce((a, b) => a + b, 0); add(8, 'built ' + (n === 1 ? 'a storey' : n + ' storeys') + (built.size === 1 ? ' at ' + placeN([...built.keys()][0]) : '')); }
-  if (sold) add(4, 'sold ' + (sold === 1 ? 'a storey' : sold + ' storeys'));
-  if (!out.length) return last != null ? 'moved to ' + placeN(last) : 'took a quiet turn';
-  return out.sort((a, b) => b.w - a.w).slice(0, 2).sort((a, b) => a.n - b.n).map((x) => x.s).join(' and ');
+  return [...L.values()].map((x) => {
+    const all = [...x.g.values()].filter((o) => o.amt || o.w).map((o) => ({ amt: o.amt, w: Math.max(Math.abs(o.amt), o.amt ? 0 : o.w), s: o.say(o.amt, o.n), low: o.amt === 0 && o.n > 1 && !o.w })).filter((o) => !o.low).sort((a, b) => b.w - a.w);
+    const parts = all.filter((o, j) => Math.abs(o.amt) >= 500 || j < 2), s = parts.map((o) => o.s);
+    return { p: x.p, net: x.net, all, parts, text: s.length ? s.length > 1 ? s.slice(0, -1).join(', ') + ' and ' + s[s.length - 1] : s[0] : x.moved >= 0 ? 'moved to ' + at(x.moved) : '' };
+  });
 }
+/*RECAP END*/
 let recapT = 0;
-function recapOpen(tracks) {
-  const el = $('#recap'); if (!el) return;
-  clearTimeout(recapT); el.innerHTML = tracks.map((t, n) => `<div id="rc${n}"><span class="tk">${Art.token(S.players[t.p].token)}</span><span><b>${esc(S.players[t.p].name)}</b> <i>rolls...</i></span></div>`).join('');
+// The turn that a big scene cut in two: its first half belongs in the line too.
+let CARRY = { p: -1, ev: [] };
+const carry = (evs) => evs.forEach((e) => { if (e.t === 'turn') CARRY = { p: e.p, ev: [] }; else CARRY.ev.push(e); });
+const recapNm = (k) => (S.players[k].name === 'You' ? 'you' : isHuman(k) ? S.players[k].name : nick(S.players[k].name));
+// Lines for these tracks. Each one is shown when the last hop that touches it is done.
+function recapPlan(tracks) {
+  const evs = []; tracks.forEach((t, n) => { if (n) evs.push({ t: 'turn', p: t.p }); else if (CARRY.p === t.p || (CARRY.p < 0 && CARRY.ev.length)) evs.push(...CARRY.ev); evs.push(...t.ev); });
+  const last = {}; tracks.forEach((t, n) => { last[t.p] = n; t.ev.forEach((e) => { if (e.t === 'cash') last[e.p] = n; }); });
+  return recapOf(evs, tracks[0].p, recapNm, H, fmt).filter((x) => x.text && !(person(S, x.p) && (!NET || isHuman(x.p))) && (tracks.some((t) => t.p === x.p) || x.parts.some((o) => Math.abs(o.amt) >= 500)))
+    .map((x) => { const t = x.p === tracks[0].p && CARRY.ev.length ? recapOf(tracks[0].ev, x.p, recapNm, H, fmt).find((y) => y.p === x.p && y.all.length) : x; return Object.assign(x, { log: t ? t.text : '' }); })
+    .map((x) => Object.assign(x, { at: last[x.p] != null ? last[x.p] : tracks.length - 1, rolls: tracks.some((t) => t.p === x.p && t.ev.some((e) => e.t === 'dice')) }))
+    .sort((a, b) => (tracks.findIndex((t) => t.p === a.p) + 99) % 99 - (tracks.findIndex((t) => t.p === b.p) + 99) % 99);
+}
+function recapOpen(plan) {
+  const el = $('#recap'); if (!el) return; if (!plan.length) { recapClose(); return; }
+  clearTimeout(recapT); el.innerHTML = plan.map((x) => `<div id="rc${x.p}"${x.rolls ? '' : ' style="display:none"'}><span class="tk">${Art.token(S.players[x.p].token)}</span><span><b>${esc(S.players[x.p].name)}</b> <i>rolls...</i></span></div>`).join('');
   el.className = 'on'; msg(''); insets3();
 }
-function recapLine(t, n) {
-  const s = recapText(t), d = $('#rc' + n); feed(s[0].toUpperCase() + s.slice(1), t.p);
-  if (d) { d.classList.add('in'); $('i', d).textContent = s; }
+function recapLine(plan, n) {
+  plan.filter((x) => x.at === n).forEach((x) => {
+    const d = $('#rc' + x.p); if (x.log) feed(x.log[0].toUpperCase() + x.log.slice(1), x.p);
+    if (d) { d.classList.add('in'); d.style.display = ''; $('i', d).textContent = x.text; if (x.net) d.insertAdjacentHTML('beforeend', `<em class="${x.net > 0 ? 'up' : 'dn'}">${x.net > 0 ? '+' : '-'}${fmt(Math.abs(x.net))}</em>`); }
+  });
   recapHold();
 }
 function recapNote(icon, text) { const el = $('#recap'); if (!el || !el.classList.contains('on')) return; el.insertAdjacentHTML('beforeend', `<div class="in"><span class="tk">${Art.ui(icon)}</span><span>${esc(text)}</span></div>`); insets3(); recapHold(); }
@@ -1586,15 +1689,15 @@ let endNow = false;
 function skipToEnd() {
   endNow = true; if (busy) { rush(); return; }
   clearTimeout(botTimer); let n = 0;
-  while (S.phase !== 'over' && n++ < 20000) stepBot(S);
+  while (S.phase !== 'over' && n++ < 20000) { if (S.round < TRADE_FROM && setTradeAhead(S)) S.tradeTurn = S.turns; stepBot(S); }
   endNow = false; sync(); renderAll(); placeAll(); next();
 }
 function next() {
   clearTimeout(botTimer);
-  if (!S) return;
+  if (!S) return; { const h = $('#hint3'); if (h) h.classList.remove('on'); bodyC.remove('acting'); }
   if (tip.turn != null && S.turns !== tip.turn && $('#tip').classList.contains('show')) tipOff();
   if (endNow && S.phase !== 'over') { skipToEnd(); return; }
-  if (S.phase === 'over') { store.del(SAVE); if (NET) dropRoom(); gameOver(); return; }
+  if (S.phase === 'over') { store.del(SAVE); if (NET) dropRoom(); const mine = S.players.findIndex((p, k) => isHuman(k) && !p.out && placesOf(k).length); if (G3 && mine >= 0 && !S.flown && prefs.speed < 100) { S.flown = 1; myStreets(mine).then(() => { if (S && S.phase === 'over') gameOver(); }); } else gameOver(); return; }
   const runsBots = !NET || NET.host;
   if (NET) { if (NET.host) { seatKinds(); if (NET.auto != null && actorNow() !== NET.auto) NET.auto = null; } keepRoom(NET.host); }
   if (NET && !NET.host && S.mini) { if (!mgLive) { busy = true; mgLive = { round: S.mini.round, guest: true }; mgWaitCard('The others are playing. Back in a moment.'); } return; } // came back in the middle of one
@@ -1639,7 +1742,7 @@ let modalCancel = null; // runs only when the player closes a sheet themselves (
 let pendingOpt = null;
 function modalOpt(o) { pendingOpt = o; } // options for the very next openModal call
 function openModal(html, bind, opt) {
-  free3 = false; if (G3) spotEnd(true);
+  free3 = false; if (G3) { spotEnd(true); tipHold(); }
   opt = opt || pendingOpt; pendingOpt = null;
   modalCancel = null; if (G3) c3('hideDice'); hideBanner(); // a banner must never sit on top of buttons
   modal.classList.remove('peek');
@@ -1784,7 +1887,7 @@ function showNews(e) {
   return new Promise((res) => {
     const icon = Art.newsPic(e.wild ? e.kind : e.idx);
     soft(false);
-    openModal(`<div class="cardbox news ${e.wild ? 'wild' : e.good ? 'up' : 'down'}"><div class="brk">${e.wild ? 'Once in a blue moon' : 'Breaking news'}</div>${icon}<h3>${esc(e.head)}</h3><p>${esc(e.text)}</p>${!e.wild && H.NEWS[e.idx] && H.NEWS[e.idx].g ? `<p class="lasts">${H.NEWS[e.idx].g.map((g) => `<i style="background:${H.GROUPS[g].color}"></i>`).join('')}Lasts ${H.NEWS_ROUNDS} rounds ${Art.ui(e.good ? 'up' : 'down')}</p>` : ''}<button class="big" id="ok">${e.good ? 'Huat!' : 'Wah lau'}</button></div>`, (m) => {
+    openModal(`<div class="cardbox news ${e.wild ? 'wild' : e.good ? 'up' : 'down'}"><div class="brk">${e.wild ? 'Once in a blue moon' : 'Breaking news'}</div>${icon}<h3>${esc(e.head)}</h3><p>${esc(e.text)}</p>${!e.wild && H.NEWS[e.idx] && H.NEWS[e.idx].g ? `<p class="lasts">${newsTag(H.NEWS[e.idx])}<span>for ${H.NEWS_ROUNDS} rounds</span></p>` : ''}<button class="big" id="ok">${e.good ? 'Huat!' : 'Wah lau'}</button></div>`, (m) => {
       let t = 0;
       const done = () => { clearTimeout(t); closeModal(); res(); };
       $('#ok', m).onclick = done;
@@ -1792,13 +1895,20 @@ function showNews(e) {
     });
   });
 }
+const NEWS_SET = { AB: ['flat', 'BTO'], CD: ['flat', 'Resale'], C: ['flat', 'Mature'], D: ['flat', 'Resale'], EF: ['condo', 'Condo'], E: ['condo', 'City condo'], F: ['condo', 'Downtown'], G: ['house', 'Landed'] };
+const newsTag = (n) => { const x = NEWS_SET[(n.g || []).join('')] || ['house', 'Some']; return `${Art.ui(x[0])}<span>${x[1]} <b class="${n.m > 1 ? 'up' : 'dn'}">${n.m > 1 ? 'x2' : '\u00bd'}</b></span>`; };
+// The bar on narrow phones: give up the speed button, then the little picture, then the pot, before any words are cut.
+function fitBar() {
+  const b = $('#bar'); if (!G3 || !b) return; const key = innerWidth + b.textContent; if (b.dataset.fit === key) return; b.dataset.fit = key; b.classList.remove('t1', 't2', 't3'); // measured only when the words change
+  const cut = () => { const r = b.getBoundingClientRect(), t = $('#ticker'), s = t && t.lastElementChild, k = [...b.children].filter((x) => x.offsetWidth); return (s && s.scrollWidth > s.offsetWidth + 1) || (k.length && k[k.length - 1].getBoundingClientRect().right > r.right + 1); };
+  for (const c of ['t1', 't2', 't3']) { if (!cut()) return; b.classList.add(c); }
+}
 function renderTicker() {
   const el = $('#ticker'); if (!el || !S) return;
   const n = S.news && H.NEWS[S.news.idx], r = S.rumour != null && H.NEWS[S.rumour];
   el.classList.toggle('on', !!(n || r));
   if (G3) {
-    const g = (n && n.g) || [];
-    el.innerHTML = n ? Art.ui('news') + `<span class="dots">${g.map((x) => `<i style="background:${H.GROUPS[x].color}"></i>`).join('')}</span><span class="${n.m > 1 ? 'up' : 'dn'}">${n.m > 1 ? 'x2' : 'half'}</span>` : r ? Art.ui('rumour') + '<span>Rumour</span>' : '';
+    const h = n && n.g ? newsTag(n) : r ? Art.ui('rumour') + '<span>Rumour</span>' : ''; if (el.dataset.h !== h) { el.dataset.h = h; el.innerHTML = h; } el.classList.toggle('on', !!h); fitBar();
     return;
   }
   const left = n ? Math.max(1, S.news.until - S.round) : 0;
@@ -1845,29 +1955,30 @@ function talk3(k, line, kind, tries = 0) {
   const el = $('#talk'); if (!el || !S || !S.players[k]) return;
   const me = { k, kind }; if (talkBusy() || !c3('screen', k)?.on) { if (tries < 5) setTimeout(() => { if (!TALKING) talk3(k, line, kind, tries + 1); }, 550); return; }
   TALKING = me; el.style.setProperty('--pc', S.players[k].color); el.style.setProperty('--pi', inkOn(S.players[k].color)); el.innerHTML = `<b>${esc(nick(S.players[k].name))}</b>${esc(line)}`; el.className = 'mea';
-  const w = el.offsetWidth, h = el.offsetHeight, end = Date.now() + (1500 + line.length * 45) / Math.min(prefs.speed, 2); let first = true;
+  const w = el.offsetWidth, h = el.offsetHeight, end = Date.now() + (1500 + line.length * 45) / Math.min(prefs.speed, 2); let first = true, top = 0, low = 0, readAt = 0, wasC = '';
   const put = () => {
-    if (TALKING !== me) return; const p = c3('screen', k), t = $('#hudT'), l = $('#hudL');
+    if (TALKING !== me) return; const p = c3('screen', k);
     if (Date.now() > end || !p || !p.on || !S || talkBusy()) { talkOff(); return; }
-    const top = (t ? t.getBoundingClientRect().bottom : 0) + 8, low = (l ? l.getBoundingClientRect().top : innerHeight) - 8;
+    if (Date.now() - readAt > 400) { readAt = Date.now(); const t = $('#hudT'), l = $('#hudL'); top = (t ? t.getBoundingClientRect().bottom : 0) + 8; low = (l ? l.getBoundingClientRect().top : innerHeight) - 8; }
     let x = Math.max(10, Math.min(innerWidth - w - 10, p.x - w * 0.5)), y = p.y - h - 16, cls = 'on';
     if (y < top) { y = p.y - h * 0.4; x = p.x > innerWidth / 2 ? p.x - w - 44 : p.x + 44; cls = 'on side'; }
     if (x < 6 || x + w > innerWidth - 6 || y < top || y + h > low) { talkOff(); return; }
-    el.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px)`; el.style.setProperty('--bx', Math.max(18, Math.min(w - 18, p.x - x)) + 'px'); el.className = cls + (p.x < x ? ' r' : '');
+    el.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px)`; el.style.setProperty('--bx', Math.max(18, Math.min(w - 18, p.x - x)) + 'px'); cls += p.x < x ? ' r' : ''; if (cls !== wasC) el.className = wasC = cls;
     if (first) { first = false; Snd.talk(); } requestAnimationFrame(put);
   };
   put();
 }
 function showCard(e) {
   return new Promise((res) => {
-    const human = isHuman(e.p);
-    const icon = Art.svg(e.deck === 'ang' ? Art.ICON.ang() : Art.ICON.kopi());
+    const human = isHuman(e.p), ang = e.deck === 'ang', tear = ang && G3 && human && !calm() && prefs.speed < 100;
+    const icon = Art.svg(ang ? Art.ICON.ang() : Art.ICON.kopi()), good = !/\b(pay|pays|lose|lost|fine)\b/i.test(e.text);
     soft(false);
-    openModal(`<div class="cardbox ${e.deck}">${icon}<h3>${e.deck === 'ang' ? 'Ang Bao' : 'Kopi Talk'}</h3>${humans() > 1 || !human ? `<small>For ${esc(S.players[e.p].name)}</small>` : ''}<p>${esc(e.text)}</p><button class="big" id="ok">${human ? 'Ok' : 'Ok'}</button></div>`, (m) => {
-      let t = 0;
+    openModal(`<div class="cardbox ${e.deck}${tear ? ' tear' : ''}">${tear ? '<div class="pkt" role="button" tabindex="0" aria-label="Tear it open"><i class="slp"></i><i class="bdy"><u>$</u></i><i class="flp"></i></div>' : icon}<h3>${ang ? 'Ang Bao' : 'Kopi Talk'}</h3>${humans() > 1 || !human ? `<small>For ${esc(S.players[e.p].name)}</small>` : ''}${tear ? '<p class="hnt">Tear it open!</p>' : ''}<p class="txt">${esc(e.text)}</p><button class="big" id="ok">Ok</button></div>`, (m) => {
+      let t = 0, open = !tear; const box = m.firstElementChild;
       const done = () => { clearTimeout(t); closeModal(); res(); };
-      $('#ok', m).onclick = done;
-      t = setTimeout(done, (human ? 6000 : 4200) / prefs.speed);
+      const rip = () => { if (open) return; open = true; clearTimeout(t); box.classList.add('open'); Snd.card(); buzz(30); const r = $('.pkt', m).getBoundingClientRect(); setTimeout(() => { if (!box.isConnected) return; if (good) { Snd.coins(); FX.burst(r.left + r.width / 2, r.top + 20, 34, 'coin'); } else Snd.pay(); }, 260); t = setTimeout(done, 7000 / prefs.speed); };
+      $('#ok', m).onclick = done; t = setTimeout(tear ? rip : done, tear ? 2600 / Math.min(prefs.speed, 2) : (human ? 6000 : 4200) / prefs.speed);
+      if (tear) { let y0 = null; box.addEventListener('pointerdown', (ev) => { y0 = [ev.clientX, ev.clientY]; }); box.addEventListener('pointermove', (ev) => { if (y0 && Math.hypot(ev.clientX - y0[0], ev.clientY - y0[1]) > 18) rip(); }); box.addEventListener('click', (ev) => { if (!open) { ev.stopPropagation(); rip(); } }, true); }
     });
   });
 }
@@ -1967,7 +2078,7 @@ function proposalSheet() {
   const getsLine = (o.give.length ? names(o.give) + (o.cashGive ? ' and ' : '') : '') + (o.cashGive ? fmt(o.cashGive) + (o.give.length ? '' : ' cash') : '');
   const lines = ['Bro, I need this one to complete my set. Help lah!', 'Eh, you sell me this, I treat you kopi.', 'Swee deal for you. Confirm plus chop.', 'Sell to me lah, you keep it also no use.'];
   soft(true); modalOpt({ need: 'Tap See the offer' });
-  if (G3) look3('over');
+  if (G3) look3('city');
   openModal(`<div class="sheet"><h2 class="sh2"><span class="tk">${Art.token(from.token)}</span><span>${esc(from.name)} wants a deal</span></h2><div class="reply">"${esc(o.reply || lines[(S.turns + o.get[0]) % lines.length])}"</div>${humans() > 1 ? '<p>' + esc(me.name) + ', this offer is for you.</p>' : ''}<div class="swapv"><div><small>They want</small><b>${names(o.get)}</b><small>List price ${fmt(o.get.reduce((v, i) => v + H.SQ[i].price, 0))}</small></div>${Art.ui('swap')}<div><small>You get</small><b>${getsLine}</b></div></div>${dealNotes(o, o.to)}${o.countered ? '' : `<p class="haggleAsk"><b>Want more?</b> Ask ${esc(from.name)} to add cash. You get one try.</p><div class="haggle">${H.COUNTER_ASKS.map((x) => `<button data-x="${x}">Ask ${fmt(x)} more</button>`).join('')}</div>`}<div class="row foot"><button class="alt" id="n">No thanks</button><button class="big" id="y">Deal</button></div></div>`, (m) => {
     m.querySelectorAll('[data-x]').forEach((b) => b.onclick = () => { closeModal(); act(H.counterProposal, +b.dataset.x); });
     $('#y', m).onclick = () => { closeModal(); act(H.answerProposal, true); };
@@ -1991,6 +2102,18 @@ function goodDeal(k) {
   }
   return out.sort((a, b) => a.cost - b.cost)[0] || null;
 }
+// Lots of cash and nothing to build: say once what would help, and open the trade with it filled in.
+function nudgeFor(k) {
+  const p = S.players[k]; if (p.cash < 8000 || (S.nudged && S.nudged[k]) || S.round < 4 || H.finalRound(S) || H.SQ.some((q) => H.canBuild(S, q.i, k))) return null;
+  const l = []; for (const g in H.GROUP_SQ) { const ids = H.GROUP_SQ[g], miss = ids.filter((i) => S.own[i] !== k); if (!miss.length || miss.length > 2 || miss.length === ids.length || ids.some((i) => S.lvl[i])) continue; const i = miss.find((j) => S.own[j] >= 0 && !S.players[S.own[j]].out); if (i == null || miss.some((j) => S.own[j] < 0 && miss.length === 1)) continue; l.push({ g, i, to: S.own[i], n: miss.length }); }
+  return l.sort((a, b) => a.n - b.n)[0] || null;
+}
+function nudgeCard(el, k, x) {
+  const to = S.players[x.to], q = H.SQ[x.i]; (S.nudged = S.nudged || {})[k] = S.round;
+  el.innerHTML = `<span class="tk">${Art.token(to.token)}</span><div><b>You have ${fmt(S.players[k].cash)} and nothing to build.</b><small>Trade for ${esc(q.short)} to ${x.n === 1 ? 'finish' : 'get closer to'} ${esc(H.GROUPS[x.g].name)}.</small></div><button class="go" id="swY">Trade</button><button class="alt" id="swN" aria-label="Not now">${Art.ui('close', true)}</button>`;
+  el.style.setProperty('--pc', to.color); el.className = 'on'; insets3();
+  $('#swY').onclick = () => { Snd.click(); el.className = ''; trade({ to: x.to, get: [x.i], cashGive: Math.round(q.price * 1.5 / 100) * 100 }); }; $('#swN').onclick = () => { Snd.click(); el.className = ''; insets3(); };
+}
 const dealSay = (o) => o.give.map((i) => SHORT(H.SQ[i])).concat(o.cashGive ? [fmt(o.cashGive)] : []).join(' + ');
 // Now and then, on a calm turn, one card offers that deal. Never while in danger or in debt.
 function swapCard() {
@@ -1998,17 +2121,18 @@ function swapCard() {
   if (!G3 || !S || busy || S.phase !== 'roll' || S.again || !isHuman(S.turn) || modal.classList.contains('show')) return;
   const k = S.turn, p = S.players[k], seen = S.swapAt || (S.swapAt = {}); if (p.jail || p.out || (seen[k] && S.round - seen[k] < 2 && seen[k] !== S.round)) return;
   if (S.swapNo === S.round * 10 + k) return; const risk = dangerNow(); if (risk && risk.chance >= ALARM) return;
-  const d = goodDeal(k); if (!d) return; seen[k] = S.round; const to = S.players[d.o.to];
+  const d = goodDeal(k), rich = !d && nudgeFor(k); if (rich) { nudgeCard(el, k, rich); return; } if (!d) return; seen[k] = S.round; const to = S.players[d.o.to];
   el.innerHTML = `<span class="tk">${Art.token(to.token)}</span><div><b>${d.o.give.length ? 'Swap with ' + esc(nick(to.name)) : 'Buy ' + esc(SHORT(H.SQ[d.o.get[0]])) + ' from ' + esc(nick(to.name))} to finish ${esc(H.GROUPS[d.g].name)}?</b><small>You give ${esc(dealSay(d.o))}${d.o.give.length ? ' for ' + esc(SHORT(H.SQ[d.o.get[0]])) : ''}.</small></div><button class="go" id="swY">Deal</button><button class="alt" id="swN" aria-label="Not now">${Art.ui('close', true)}</button>`;
   el.style.setProperty('--pc', to.color); el.className = 'on'; insets3();
   $('#swY').onclick = () => { Snd.stamp(); el.className = ''; act(H.applyTrade, d.o); }; $('#swN').onclick = () => { Snd.click(); S.swapNo = S.round * 10 + k; el.className = ''; insets3(); };
 }
 // Trade builder (current human proposes)
-function trade() {
+function trade(pre) {
   const k = S.turn;
   const others = S.players.map((p, j) => j).filter((j) => j !== k && !S.players[j].out);
   if (!others.length) return;
   const st = { to: others[0], give: [], get: [], cashGive: 0, cashGet: 0, reply: '', ask: 0, final: false };
+  if (pre && pre.get && others.includes(pre.to)) Object.assign(st, { to: pre.to, get: pre.get.slice(), cashGive: Math.min(pre.cashGive || 0, S.players[k].cash) });
   const tradeable = (p) => H.SQ.filter((q) => S.own[q.i] === p && (q.type !== 'prop' || H.GROUP_SQ[q.group].every((j) => S.lvl[j] === 0)));
   const chip = (q, sel, side) => { const col = q.type === 'prop' ? H.GROUPS[q.group].color : q.type === 'mrt' ? H.MRT_COLORS[q.line] : '#999'; return `<button aria-pressed="${sel}" class="chip${sel ? ' sel' : ''}" data-s="${side}" data-i="${q.i}" style="--g:${col}">${esc(SHORT(q))}${S.mort[q.i] ? ' (m)' : ''}</button>`; };
   function cashControl(side, amount) {
@@ -2132,30 +2256,37 @@ function tip(key, text) {
 function tipShow() {
   clearTimeout(tipTimer); if (!tipQ) return; const el = $('#tip'); if (!el || !S) { tipQ = null; return; }
   if (Date.now() - tipQ.at > 14000) { tipQ = null; return; }
-  if (G3 && (TALKING || talkBusy() || $('#slip').classList.contains('on') || $('#toast').classList.contains('on') || overlay3())) { tipTimer = setTimeout(tipShow, 450); return; }
+  if (G3 && (bodyC.contains('mgon') || TALKING || talkBusy() || $('#slip').classList.contains('on') || $('#toast').classList.contains('on') || overlay3())) { tipTimer = setTimeout(tipShow, 450); return; }
   const text = tipQ.text; tipQ = null;
   el.querySelector('span').textContent = text; el.querySelector('i').innerHTML = Art.ui('bulb');
-  el.onclick = tipOff; tip.turn = S.turns;
+  el.onclick = tipOff; tip.turn = S.turns; tip.at = Date.now();
   el.classList.remove('show'); void el.offsetWidth; el.classList.add('show');
   clearTimeout(tip.t); tip.t = setTimeout(tipOff, 6500 / Math.min(prefs.speed, 2));
 }
+// A sheet or a title is coming: the tip steps aside and gets its turn later.
+function tipHold() { const el = $('#tip'); if (!el || !el.classList.contains('show')) return; const text = el.querySelector('span').textContent, early2 = Date.now() - (tip.at || 0) < 1800; tipOff(); if (early2) { tipQ = { text, turn: S ? S.turns : 0, at: Date.now() }; tipTimer = setTimeout(tipShow, 600); } }
 function tipOff() { clearTimeout(tip.t); clearTimeout(tipTimer); tipQ = null; $('#tip').classList.remove('show'); }
-// One small line about speed, so a player can tell us how their phone copes.
+// One small line about speed, so a player can tell us how their phone copes. The city draws fewer frames behind a sheet
+// on purpose, so this shows the last reading from play. Level 8 of 8 is the full picture.
+let perfWas = null;
+function perfLook() { if (!G3 || !S || document.hidden || mgOn || modal.classList.contains('show')) return; const s = c3('stats'); if (s && s.fps > 0) perfWas = s; }
 function perf3() {
-  const s = G3 && c3('stats'); if (!s || !(s.fps > 0)) return '';
-  const q = typeof s.quality === 'number' ? (s.quality >= 0.85 ? 'high' : s.quality >= 0.5 ? 'medium' : 'low') : s.quality;
-  return Math.round(s.fps) + ' fps' + (q ? ', ' + esc(String(q)) + ' quality' : '');
+  const s = G3 && perfWas; if (!s) return '';
+  const more = [s.scale ? 'scale ' + (+s.scale).toFixed(2) : '', s.passes ? s.passes + ' passes' : '', s.ms ? (+s.ms).toFixed(1) + ' ms' : ''].filter(Boolean).join(' · ');
+  return Math.round(s.fps) + ' fps' + (Number.isFinite(s.level) ? ' · level ' + Math.max(1, 8 - s.level) + ' of 8' : s.quality ? ' · ' + esc(String(s.quality)) + ' quality' : '') + (more ? '<small>' + more + '</small>' : '');
 }
 function menu() {
+  perfLook();
   soft(true);
   const tg = (id, icon, label, val, on = true, cls = '') => `<button id="${id}" class="${cls}">${Art.ui(icon)}<span>${label}</span><em class="${on ? '' : 'off'}">${val}</em></button>`, yn = (v) => (v ? 'On' : 'Off'), cam = G3 || state3 === 'loading' || prefs.flat;
-  openModal(`<div class="sheet"><h2>Menu</h2><div class="togs">${tg('snd', prefs.sound ? 'sound' : 'mute', 'Sound', yn(prefs.sound), prefs.sound)}${tg('spd', 'speed', 'Speed', prefs.speed + 'x')}${tg('tips', 'bulb', 'Tips', yn(prefs.tips), prefs.tips)}${tg('aend', 'timer', 'Auto end turn', yn(prefs.autoEnd !== false), prefs.autoEnd !== false)}${tg('watch', 'eye', "Watch opponents' moves", prefs.watch === false ? 'Off: pieces jump to where they land' : 'On: you see every step', prefs.watch !== false, 'w2')}${G3 ? tg('photo', 'camera', 'Photo mode', 'Hide the controls') : ''}${cam ? tg('flat', 'tower', '3D city', G3 || state3 === 'loading' ? 'On' : 'Off: flat board', !prefs.flat) : ''}</div>${perf3() ? `<p class="perf">${perf3()}</p>` : ''}<details class="more"><summary>How to play</summary>${rulesHTML()}</details><div class="row foot"><button class="alt" id="quit">Main menu</button><button class="big" id="x" style="flex-grow:2">Back to game</button></div></div>`, (m) => {
-    $('#x', m).onclick = closeModal; const pf = $('.perf', m); if (pf) { const t = setInterval(() => { if (!pf.isConnected) { clearInterval(t); return; } const x = perf3(); if (x) pf.textContent = x; }, 1000); }
+  openModal(`<div class="sheet"><h2>Menu</h2><div class="togs">${tg('snd', prefs.sound ? 'sound' : 'mute', 'Sound', yn(prefs.sound), prefs.sound)}${tg('spd', 'speed', 'Speed', prefs.speed + 'x')}${tg('tips', 'bulb', 'Tips', yn(prefs.tips), prefs.tips)}${tg('aend', 'timer', 'Auto end turn', yn(prefs.autoEnd !== false), prefs.autoEnd !== false)}${G3 ? tg('koelB', 'bird', 'Uwu bird alarm', prefs.koel === false ? 'Off: it lets you sleep' : 'On: it calls when you take very long', koelOn(), 'w2') : ''}${tg('watch', 'eye', "Watch opponents' moves", prefs.watch === false ? 'Off: pieces jump to where they land' : 'On: you see every step', prefs.watch !== false, 'w2')}${G3 ? tg('photo', 'camera', 'Photo mode', 'Hide the controls') : ''}${cam ? tg('flat', 'tower', '3D city', G3 || state3 === 'loading' ? 'On' : 'Off: flat board', !prefs.flat) : ''}</div>${perf3() ? `<p class="perf">${perf3()}</p>` : ''}<details class="more"><summary>How to play</summary>${rulesHTML()}</details><div class="row foot"><button class="alt" id="quit">Main menu</button><button class="big" id="x" style="flex-grow:2">Back to game</button></div></div>`, (m) => {
+    $('#x', m).onclick = closeModal;
     if ($('#photo', m)) $('#photo', m).onclick = () => { closeModal(); photoOn(); };
     if ($('#flat', m)) $('#flat', m).onclick = () => { prefs.flat = !!(G3 || state3 === 'loading'); store.set(PREFS, prefs); closeModal(); if (prefs.flat) flat3(); else { load3P = null; load3().then((ok) => { if (!ok) toast('This phone can\'t show the 3D city right now.'); }); } };
     $('#snd', m).onclick = () => { prefs.sound = !prefs.sound; store.set(PREFS, prefs); menu(); };
     $('#tips', m).onclick = () => { prefs.tips = !prefs.tips; store.set(PREFS, prefs); menu(); };
     $('#watch', m).onclick = () => { prefs.watch = prefs.watch === false; store.set(PREFS, prefs); menu(); };
+    if ($('#koelB', m)) $('#koelB', m).onclick = () => { prefs.koel = prefs.koel === false; store.set(PREFS, prefs); if (koelOn()) Snd.koel(3); menu(); };
     $('#aend', m).onclick = () => { prefs.autoEnd = prefs.autoEnd === false; store.set(PREFS, prefs); menu(); };
     $('#spd', m).onclick = () => { prefs.speed = prefs.speed === 1 ? 2 : prefs.speed === 2 ? 4 : 1; store.set(PREFS, prefs); const b = $('#bSpeed'); if (b) b.textContent = prefs.speed + 'x'; pace3(); menu(); };
     $('#quit', m).onclick = () => {
@@ -2254,19 +2385,23 @@ const SHELF = {
     { id: 'crown', name: 'Crown', line: 'Landlord of landlords.', need: ['wins', 3] },
     { id: 'orange', name: 'Mandarin', line: 'Carry two. Wear one.', pack: 'cny' },
     { id: 'shades', name: 'Shades', line: 'Too cool to pay rent.', pack: 'neon' },
+    { id: 'army', name: 'Reservist', line: 'Kena ICT so often, might as well.', need: ['ict', 5] },
+    { id: 'uncle', name: 'Kopitiam uncle', line: 'Knows everybody. Owns half of it.', need: ['games', 15] },
+    { id: 'lion', name: 'Lion dance', line: 'Dong dong chiang!', need: ['sets', 12] },
+    { id: 'koel', name: 'Uwu bird', line: 'Sits on your head. Calls when you win.', secret: 'Somebody is noisy at 5am.' },
   ],
 };
 const PACKS = { cny: { theme: 'cny', outfit: 'orange', dice: 'gold' }, neon: { theme: 'neon', outfit: 'shades' } };
 const KIND = { theme: ['Cities', 'city'], dice: ['Dice', 'dice'], outfit: ['Outfits', 'outfit'] };
 const NEED = {
   games: (n) => (n === 1 ? 'Finish a game' : 'Finish ' + n + ' games'), wins: (n) => 'Win ' + n + ' games', towers: (n) => 'Build ' + n + ' towers',
-  sets: (n) => 'Complete ' + n + ' full sets', cards: () => 'Fill a stamp card: 7 daily challenges',
+  sets: (n) => 'Complete ' + n + ' full sets', ict: (n) => 'Go to Tekong ' + n + ' times', cards: () => 'Fill a stamp card: 7 daily challenges',
 };
 let LK = null;
 function looks() {
   if (LK) return LK;
   const x = store.get(LOOKS), ok = x && x.v === 1 && x.stats && x.eq;
-  LK = { v: 1, eq: Object.assign({ theme: 'classic', dice: 'classic', outfit: 'none' }, ok ? x.eq : {}), stats: Object.assign({ games: 0, wins: 0, towers: 0, sets: 0, cards: 0, rent: 0, tower: 0, best: 0, streak: 0 }, ok ? x.stats : {}), got: ok && Array.isArray(x.got) ? x.got : [], fresh: ok && Array.isArray(x.fresh) ? x.fresh : [], tried: ok && Array.isArray(x.tried) ? x.tried : [] };
+  LK = { v: 1, eq: Object.assign({ theme: 'classic', dice: 'classic', outfit: 'none' }, ok ? x.eq : {}), stats: Object.assign({ ict: 0, games: 0, wins: 0, towers: 0, sets: 0, cards: 0, rent: 0, tower: 0, best: 0, streak: 0 }, ok ? x.stats : {}), got: ok && Array.isArray(x.got) ? x.got : [], fresh: ok && Array.isArray(x.fresh) ? x.fresh : [], tried: ok && Array.isArray(x.tried) ? x.tried : [] };
   if (!ok) { // someone who played before 3.0 keeps the credit for it
     const w = store.get(WINS) || {}, d = store.get('huat.daily.v1') || {};
     LK.stats.games = Object.values(w).reduce((a, b) => a + (+b || 0), 0); LK.stats.wins = +w.You || 0; LK.stats.best = Math.max(0, ...Object.values(d).map((v) => +v || 0));
@@ -2276,7 +2411,7 @@ function looks() {
   return LK;
 }
 const saveLooks = () => store.set(LOOKS, LK);
-const have = (kind, it) => !it.need && !it.pack ? true : LK.got.includes(kind + ':' + it.id);
+const have = (kind, it) => !it.need && !it.pack && !it.secret ? true : LK.got.includes(kind + ':' + it.id);
 const pay4 = (it) => Math.min(it.need[1], LK.stats[it.need[0]] || 0); // progress so far
 // Hands out whatever has just been reached. Returns the new ones.
 function earn() {
@@ -2304,7 +2439,7 @@ function note3(kind, v) {
 function tallyGame() {
   if (!S || S.tallied || !S.players.some((p, k) => isHuman(k))) return []; S.tallied = true;
   const L = looks(), r = runOf(), st = L.stats;
-  st.games++; if (isHuman(S.winner)) st.wins++; st.towers += r.towers; st.sets += r.sets; st.rent = Math.max(st.rent, r.rent); if (r.tower && (!st.tower || r.tower < st.tower)) st.tower = r.tower;
+  st.games++; if (isHuman(S.winner)) st.wins++; const me = S.players.findIndex((p, k) => isHuman(k)); st.ict = (st.ict || 0) + ((S.stats && S.stats[me] && S.stats[me].tekong) || 0); st.towers += r.towers; st.sets += r.sets; st.rent = Math.max(st.rent, r.rent); if (r.tower && (!st.tower || r.tower < st.tower)) st.tower = r.tower;
   if (S.trial && !L.tried.includes(S.trial)) L.tried.push(S.trial);
   store.del(RUN); RUNX = null; return earn();
 }
@@ -2316,16 +2451,26 @@ function home3() {
   view3 = 'attract'; insets3();
 }
 // ---------------- Collection ----------------
+// Real pictures from the 3D world (src/thumbs.js) when they are there, drawings when not.
+function lookPic(kind, id) {
+  const T = typeof Thumbs !== 'undefined' ? Thumbs : null, src = T && ((T[kind] && T[kind][id]) || T[kind + ':' + id] || T[kind + '-' + id] || T[id]);
+  return typeof src === 'string' && src.startsWith('data:image/') ? `<img src="${src}" alt="" class="thP">` : kind === 'mini' ? '' : Art.look(kind, id);
+}
+// What stands under a lock: the goal and how far you are.
+const goalLine = (it) => (it.secret ? it.secret : it.pack ? 'Coming soon' : `${NEED[it.need[0]](it.need[1])}<u><i style="width:${Math.round(100 * pay4(it) / it.need[1])}%"></i></u>${pay4(it)} of ${it.need[1]}`);
+let cityT = 0;
 function showLook(o) { if (!G3) return; const e = looks().eq; c3('showcase', Object.assign({ theme: e.theme, dice: e.dice, outfit: e.outfit, token: myToken(), color: COLORS[0] }, o)); view3 = 'shop'; insets3(); }
 function showCity(id) { if (!G3) return; c3('showcase', null); c3('setTheme', id); if (view3 !== 'attract') { c3('setSky', 'day', true); c3('attract'); view3 = 'attract'; } insets3(); }
 function collection(tab = 'theme', pickId) {
   const L = looks(); let sel = pickId || L.eq[tab] || 'classic';
   bodyC.add('shelf');
-  const close = () => { bodyC.remove('shelf'); L.fresh = []; saveLooks(); home3(); if (redrawHome) redrawHome(); };
-  const show = () => { if (tab === 'theme') showCity(sel); else if (tab === 'dice') showLook({ dice: sel }); else if (tab === 'outfit') showLook({ outfit: sel, hideDice: true }); else showLook({}); };
+  const close = () => { clearTimeout(cityT); bodyC.remove('shelf'); L.fresh = []; saveLooks(); home3(); if (redrawHome) redrawHome(); };
+  // A city you tap comes alive behind the sheet for ten seconds, then your own comes back.
+  const show = () => { clearTimeout(cityT); if (tab === 'theme') { showCity(sel); if (sel !== L.eq.theme) cityT = setTimeout(() => { if (bodyC.contains('shelf') && tab === 'theme') showCity(L.eq.theme); }, 10000); } else if (tab === 'dice') showLook({ dice: sel }); else if (tab === 'outfit') showLook({ outfit: sel, hideDice: true }); else showLook({}); };
   function detail(kind, it) {
     const on = L.eq[kind] === it.id, got = have(kind, it);
     if (got) return `<div class="lkD"><div><b>${esc(it.name)}</b><p>${esc(it.line)}</p></div>${on ? `<span class="ok1">${Art.ui('check')}In use</span>` : `<button class="big" id="lkUse">Use it</button>`}</div>`;
+    if (it.secret) return `<div class="lkD"><div><b>???</b><p>${esc(it.secret)}</p></div></div>`;
     if (it.pack) { const t = L.tried.includes(it.pack); return `<div class="lkD"><div><b>${esc(it.name)}</b><p>${esc(it.line)}</p><p class="soon">Festive pack, coming soon.${t ? ' Hope you liked your try.' : ''}</p></div>${t ? '' : '<button class="big" id="lkTry">Try it for one game</button>'}</div>`; }
     const n = pay4(it), of = it.need[1];
     return `<div class="lkD"><div><b>${esc(it.name)}</b><p>${esc(it.line)}</p><div class="prog"><i style="width:${Math.round(100 * n / of)}%"></i><span>${NEED[it.need[0]](of)}</span><em>${n} of ${of}</em></div></div></div>`;
@@ -2336,8 +2481,9 @@ function collection(tab = 'theme', pickId) {
     const kind = tab === 'rec' ? null : tab, it = kind && SHELF[kind].find((x) => x.id === sel);
     soft(true);
     openModal(`<div class="sheet shelfS"${first ? '' : ' style="animation:none"'}><h2>Collection</h2><div class="tabs lk">${Object.keys(SHELF).map((k) => `<button data-tab="${k}" class="${k === tab ? 'sel' : ''}">${KIND[k][0]}${L.fresh.some((f) => f.startsWith(k + ':')) ? '<i class="dot"></i>' : ''}</button>`).join('')}<button data-tab="rec" class="${tab === 'rec' ? 'sel' : ''}">Records</button></div>
-      ${kind ? `<div class="lkG">${SHELF[kind].map((x) => `<button data-id="${x.id}" class="${x.id === sel ? 'sel' : ''}${have(kind, x) ? '' : ' no'}">${Art.look(kind, x.id)}<span>${esc(x.name)}</span>${L.eq[kind] === x.id ? `<i class="bd in">${Art.ui('check', true)}</i>` : have(kind, x) ? '' : `<i class="bd">${Art.ui('lock')}</i>`}</button>`).join('')}</div>${detail(kind, it)}${kind === 'outfit' ? `<button class="chpc" id="lkP"><span class="tk">${Art.token(myToken())}</span><span>${esc(Art.TOKENS[myToken()].name)}</span><em>Change character</em></button>` : ''}` : records()}</div>`, (m) => {
+      ${kind ? `<div class="lkG${SHELF[kind].length > 6 ? ' rowS' : ''}">${SHELF[kind].map((x) => `<button data-id="${x.id}" class="${x.id === sel ? 'sel' : ''}${have(kind, x) ? '' : x.secret ? ' no dark' : ' no'}">${x.secret && !have(kind, x) ? Art.look(kind, x.id) : lookPic(kind, x.id)}<span>${have(kind, x) || !x.secret ? esc(x.name) : '???'}</span>${have(kind, x) ? '' : `<small>${goalLine(x)}</small>`}${L.eq[kind] === x.id ? `<i class="bd in">${Art.ui('check', true)}</i>` : have(kind, x) ? '' : `<i class="bd">${Art.ui('lock')}</i>`}</button>`).join('')}</div>${detail(kind, it)}${kind === 'outfit' ? `<button class="chpc" id="lkP"><span class="tk">${Art.token(myToken())}</span><span>${esc(Art.TOKENS[myToken()].name)}</span><em>Change character</em></button>` : ''}` : records()}</div>`, (m) => {
       modalCancel = close; first = false;
+      { const row = $('.rowS', m), on = row && $('.sel', row); if (on) row.scrollLeft = on.offsetLeft - row.offsetLeft - (row.clientWidth - on.offsetWidth) / 2; }
       m.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => { Snd.click(); tab = b.dataset.tab; sel = L.eq[tab] || ''; draw(); show(); });
       m.querySelectorAll('[data-id]').forEach((b) => b.onclick = () => { Snd.click(); sel = b.dataset.id; draw(); show(); });
       if ($('#lkUse', m)) $('#lkUse', m).onclick = () => { Snd.stamp(); L.eq[kind] = sel; saveLooks(); draw(); };
@@ -2425,7 +2571,7 @@ async function sharePicture(rank, roasts, mom) {
   try { await Promise.all(['800 90px "Baloo 2"', '800 34px Nunito'].map((f) => document.fonts.load(f))); } catch (e) { /* system fonts will do */ }
   const pic = (svg, w, h) => new Promise((ok) => {
     const im = new Image(), fix = svg.replace(/^<svg /, '<svg xmlns="http://www.w3.org/2000/svg" ' + (/ width="/.test(svg.slice(0, 160)) ? '' : `width="${w}" height="${h}" `));
-    im.onload = () => ok(im); im.onerror = () => ok(null); im.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(fix);
+    im.onload = () => ok(im); im.onerror = () => ok(null); im.src = /^data:image\//.test(svg) ? svg : 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(fix);
   });
   const draw = (im, x, y, w, h) => { if (im) c.drawImage(im, x, y, w, h); };
   const font = (px, fam = "'Baloo 2'") => { c.font = `800 ${px}px ${fam}, system-ui, sans-serif`; };
@@ -2434,7 +2580,7 @@ async function sharePicture(rank, roasts, mom) {
   const wrap = (t, w) => { const out = []; let line = ''; t.split(' ').forEach((x) => { const n = line ? line + ' ' + x : x; if (c.measureText(n).width > w && line) { out.push(line); line = x; } else line = n; }); out.push(line); return out; };
   const fit = (t, px, w) => { for (font(px); px > 30 && c.measureText(t).width > w; px -= 4) font(px - 4); };
   const TOP = 640, kind = mom ? mom.kind : 'win', who = mom && mom.who.length ? mom.who : [rank[0].k], faces = SHARE_FACE[kind] || ['win'];
-  const toks = await Promise.all(S.players.map((p) => pic(Art.token(p.token), 260, 260))), moods = await Promise.all(who.map((_, n) => pic(Art.face(faces[n] || 'happy'), 200, 200)));
+  const toks = await Promise.all(S.players.map((p) => pic(faceSrc(p.token) || Art.token(p.token), 260, 260))), moods = await Promise.all(who.map((_, n) => pic(Art.face(faces[n] || 'happy'), 200, 200)));
   let shot = null; if (G3) { shot = c3('snapshot', PW, TOP, mom && mom.i != null ? { i: mom.i } : undefined); if (shot && shot.then) shot = await shot; }
   const city = shot || await pic(Art.city(PW, 420, cityItems(S), 'night'), PW, 420), tower = mom && mom.i != null && mom.lvl ? await pic(Art.building(mom.lvl, S.players[who[1] != null ? who[1] : who[0]].color), 200, 200) : null;
   const g = c.createLinearGradient(0, TOP - 200, 0, PH); g.addColorStop(0, '#a5101f'); g.addColorStop(1, '#5c0a16'); c.fillStyle = shot ? g : '#2c2560'; c.fillRect(0, 0, PW, PH);
@@ -2449,11 +2595,14 @@ async function sharePicture(rank, roasts, mom) {
   let y = TOP + 150; const tag = mom ? mom.tag : 'HUAT AH!', big = mom ? mom.big : fmt(Math.max(0, rank[0].v));
   c.save(); c.translate(64, y); c.rotate(-0.025); fit(tag, 150, 940); text(tag, 0, 0, { fill: '#fff6cf', stroke: '#3a0610', sw: 30 }); c.restore();
   fit(big, 128, 800); const bw = c.measureText(big).width; box(60, y + 40, bw + 76, 148, 38); const gd = c.createLinearGradient(0, y + 40, 0, y + 188); gd.addColorStop(0, '#ffeb9e'); gd.addColorStop(1, '#ffab12'); c.fillStyle = gd; c.fill(); text(big, 98, y + 160, { fill: '#5a1d00' });
-  y += 246; font(42, 'Nunito'); wrap(mom ? mom.text : H.say(rank[0].p.name, 'own') + ' Singapore now.', PW - 128).slice(0, 2).forEach((l) => { text(l, 64, y, {}); y += 52; });
-  const pool = SHARE_LINES[kind] || ['Next game confirm huat.'], line = pool[(S.turns || 0) % pool.length];
-  font(46); text('“' + line + '”', 64, y + 14, { fill: '#ffdf6b', max: PW - 128 }); 
+  const pool = SHARE_LINES[kind] || ['Next game confirm huat.'], line = '\u201c' + pool[(S.turns || 0) % pool.length] + '\u201d', ry = PH - 214;
+  const from = y + 40 + 148 + 20, room = ry - 26 - from; let px = 44, a = [], b = [], tall = 0;
+  for (; px >= 22; px -= 2) { font(px, 'Nunito'); a = wrap(mom ? mom.text : H.say(rank[0].p.name, 'own') + ' Singapore now.', PW - 128); font(px + 4); b = wrap(line, PW - 128); tall = a.length * px * 1.22 + 14 + b.length * (px + 4) * 1.16; if (tall <= room) break; }
+  let ty = from + Math.max(0, Math.min(18, (room - tall) / 2)) + px; font(px, 'Nunito'); a.forEach((l) => { text(l, 64, ty, { max: PW - 128 }); ty += px * 1.22; });
+  ty += 14; font(px + 4); b.forEach((l) => { text(l, 64, ty, { fill: '#ffdf6b', max: PW - 128 }); ty += (px + 4) * 1.16; });
+  sharePicture.fit = { px, lines: a.length + b.length, end: Math.round(ty - (px + 4) * 1.16 + px * 0.3), limit: ry }; // read by the layout check
   // who came where, each in their own colour
-  const n = rank.length, cw = (PW - 128 - (n - 1) * 16) / n, ry = PH - 214;
+  const n = rank.length, cw = (PW - 128 - (n - 1) * 16) / n;
   rank.forEach((r, q) => { const x = 64 + q * (cw + 16), ink = inkOn(r.p.color); box(x, ry, cw, 128, 26); c.fillStyle = r.p.color; c.fill(); if (!q) { c.lineWidth = 7; c.strokeStyle = '#ffc93c'; c.stroke(); } draw(toks[r.k], x + 12, ry + 14, 62, 62); font(32); text((q + 1) + '. ' + nick(r.p.name), x + 84, ry + 57, { fill: ink, max: cw - 94 }); font(36); text(r.p.out ? 'Bankrupt' : fmt(r.v), x + cw / 2, ry + 112, { fill: ink, align: 'center', max: cw - 20 }); });
   font(32, 'Nunito'); text('Play free: ' + GAME_URL().replace(/^https?:\/\//, '').replace(/\/$/, ''), PW / 2, PH - 30, { fill: '#ffe7a8', align: 'center' });
   return new Promise((ok) => cv.toBlob((bl) => ok(bl), 'image/png'));
@@ -2506,6 +2655,15 @@ function nextUp() {
 }
 // The winner's moment in the city.
 function final3() { if (!G3) return; if (window.City && City.finale) c3('finale', S.winner); else look3('orbit', { near: 1 }); view3 = 'over'; }
+// Before the results: a short flight over your own streets, and what they brought you. A tap skips it.
+async function myStreets(k) {
+  const id = runId, l = placesOf(k), up = l.filter((q) => S.lvl[q.i] > 0).length, got = (S.stats && S.stats[k] && S.stats[k].rentGot) || 0, n = up || l.length;
+  busy = true; theirs = true; rushing = false; renderActs(); clearTags(); recapClose(); spotEnd(true); if (boardOn) seeBoard(false); c3('hideDice');
+  look3('mine', { k, near: 1 });
+  banner(S.players[k].name === 'You' ? 'Your Singapore' : S.players[k].name + '’s Singapore', H.say(S.players[k].name, up ? 'build' : 'own', up ? 'builds' : 'owns').replace(/ builds?$/, ' built') + (up ? ' up ' : ' ') + n + (n === 1 ? ' place' : ' places') + (got ? ' and collected ' + fmt(got) + ' rent.' : '.'), 'good');
+  clearTimeout(banT); rushHint.done = 0; const h = $('#hint3'); if (h) { h.textContent = 'Tap to skip'; h.classList.add('on'); }
+  await nap(5000); if (h) h.classList.remove('on'); hideBanner(); if (id === runId) { busy = false; rushing = false; theirs = false; }
+}
 let owed = []; // looks earned but not yet shown properly
 function gameOver() {
   if (S && !S.tracked) { S.tracked = true; track('finish-' + (NET && !S.daily ? 'online' : gameKind(S)), 'Game finished'); }
@@ -2551,7 +2709,7 @@ function gameOver() {
       box.classList.add('done');
       Snd.huat(); if (G3) FX3(8);
       FX.burst(innerWidth * 0.3, innerHeight * 0.4, 50, 'confetti'); FX.burst(innerWidth * 0.7, innerHeight * 0.4, 50, 'confetti');
-      if (isHuman(S.winner)) FX.fireworks(7);
+      if (isHuman(S.winner)) { FX.fireworks(7); if (worn().outfit === 'koel') [3, 5, 7].forEach((l, k) => setTimeout(() => Snd.koel(l), 900 + k * 750)); }
       if (!isHuman(S.winner)) botSay(S.winner, 'boss', true);
     }, roll * 1000 + 80);
   });
@@ -2745,7 +2903,7 @@ async function mgPlay(id, o) {
   return { scores, order: r.order, skipped: skip, drawn: r.drawn !== false };
 }
 const mgRank = (scores, order) => scores.map((n, k) => k).sort((a, b) => scores[b] - scores[a] || order.indexOf(a) - order.indexOf(b));
-const mgPod = (id, list, ranks, prize) => { const l = [ranks[1], ranks[0], ranks[2], ranks[3]].filter((k) => k != null); return `<div class="pod mgP">${l.map((k) => { const n = ranks.indexOf(k), p = list[k]; return `<div class="p${n} in" style="--pc:${p.color};--pi:${inkOn(p.color)};animation-delay:${(0.12 * (ranks.length - 1 - n)).toFixed(2)}s"><span class="tk">${n ? '' : `<span class="cr">${Art.ui('crown')}</span>`}${Art.token(p.token)}</span><b>${esc(nick(p.name))}</b><small>${p.score < 0 ? 'Skipped' : mgSay(id, p.score)}</small>${prize ? `<span class="cnt">+${fmt(prize[n])}</span>` : ''}<u>${n + 1}</u></div>`; }).join('')}</div>`; };
+const mgPod = (id, list, ranks, prize) => { const l = [ranks[1], ranks[0], ranks[2], ranks[3]].filter((k) => k != null); return `<div class="pod mgP">${l.map((k) => { const n = ranks.findIndex((q) => q === k || (list[q].score === list[k].score && list[k].score >= 0)), p = list[k], q = ranks.indexOf(k); return `<div class="p${n} in" style="--pc:${p.color};--pi:${inkOn(p.color)};animation-delay:${(0.12 * (ranks.length - 1 - q)).toFixed(2)}s"><span class="tk">${n ? '' : `<span class="cr">${Art.ui('crown')}</span>`}${Art.token(p.token)}</span><b>${esc(nick(p.name))}</b><small>${p.score < 0 ? 'Skipped' : mgSay(id, p.score)}</small>${prize ? `<span class="cnt">+${fmt(prize[q])}</span>` : ''}<u>${n + 1}</u></div>`; }).join('')}</div>`; };
 // ---- mini games inside the board game ----
 // Three times in 15 rounds, before the first player's turn: everybody plays at once for a little game money.
 // The rounds before a COE auction, so two big interruptions never meet. Whoever runs the rules pays out the prizes.
@@ -2773,7 +2931,7 @@ function mgCard(g, k, pass) {
     soft(false);
     openModal(`<div class="sheet mgI"><h2>${esc(info.name)}<small>Mini game: everybody plays at once</small></h2>${pass ? `<div class="mgWho" style="--pc:${p.color};--pi:${inkOn(p.color)}"><span class="tk">${Art.token(p.token)}</span>Pass the phone to ${esc(p.name)}</div>` : ''}<div class="mgD" id="mgDemo"></div><p class="mgH">${esc(info.how)}</p>
       <div class="mgW">${pr.map((n, j) => `<div class="w${j}"><i>${j + 1}</i>${fmt(n)}</div>`).join('')}</div><div class="row foot"><button class="alt" id="mgNo">Skip</button><button class="big" id="mgGo" style="flex-grow:2">${NET ? 'Starts in ' + left : 'Play'}</button></div></div>`, (m) => {
-      try { off = M.demo(g.id, $('#mgDemo', m), { token: p.token, color: p.color }); } catch (e) { off = null; }
+      try { off = withDrawings(() => M.demo(g.id, $('#mgDemo', m), { token: p.token, color: p.color })); } catch (e) { off = null; }
       $('#mgGo', m).onclick = () => { if (NET) return; Snd.click(); go(true); }; $('#mgNo', m).onclick = () => { Snd.click(); go(false); };
     });
     if (NET) t = setInterval(() => { left--; const b = $('#mgGo', modal); if (b) b.textContent = left > 0 ? 'Starts in ' + left : 'Go!'; if (left <= 0) go(true); }, 1000);
@@ -2786,7 +2944,7 @@ async function mgTurn(g, k, pass, onScore) {
   const o = Object.assign(mgOpts(g, k), { onScore }), yes = await mgCard(g, k, pass), M = mini(); if (!S) return null;
   let r = null; if (yes) { track('mini-' + g.id, 'Mini game played'); r = await mgPlay(g.id, o); if (r && !r.drawn) toast('This phone can’t show mini games right now, so a bot played for you.'); }
   if (!r) { try { const x = M.sim(g.id, Object.assign({ idle: true }, o)); r = { scores: x.scores.map((n) => Math.round(Number(n) || 0)), order: x.order }; } catch (e) { r = { scores: g.seats.map(() => 0), order: g.seats.map((_, n) => n) }; } r.scores[o.me] = -1; r.skipped = true; }
-  if (!r.skipped && r.drawn !== false) { const w = mgRank(r.scores, r.order)[0] === o.me; r.rec = mgKeep(g.id, r.scores[o.me], w && !pass); }
+  if (!r.skipped && r.drawn !== false) { const w = r.scores[o.me] > 0 && r.scores[o.me] === Math.max(...r.scores); r.rec = mgKeep(g.id, r.scores[o.me], w && !pass); }
   return r;
 }
 function mgWaitCard(text) { soft(false); openModal(`<div class="cardbox passbox"><div class="med">${Art.ui('pad')}</div><h3>Mini game</h3><p>${text}</p></div>`); }
@@ -2811,7 +2969,7 @@ async function miniRound() {
   }
   if (!base) { try { base = mini().sim(gid, mgOpts(g, seats[0])); } catch (e) { base = { scores: seats.map(() => 0), order: seats.map((_, n) => n) }; } }
   const scores = seats.map((k, n) => (score[k] != null ? score[k] : Math.round(Number(base.scores[n]) || 0))), order = base.order || seats.map((_, n) => n), rank = mgRank(scores, order), pr = mgPrizes(seats.length), win = seats.map(() => MG_LAST);
-  rank.forEach((n, j) => { if (scores[n] >= 0) win[n] = pr[j]; });
+  rank.forEach((n) => { if (scores[n] >= 0) { const tie = rank.map((m, j) => [m, j]).filter(([m]) => scores[m] === scores[n]); win[n] = Math.round(tie.reduce((a, [, j]) => a + pr[j], 0) / tie.length / 10) * 10; } }); // a tie shares its places' prizes
   seats.forEach((k, n) => { S.players[k].cash += win[n]; }); // game money, small next to a rent
   M.done = S.round; M.n++; M.tries = 0; delete S.mini; mgLive = null;
   const ev = [{ t: 'mini', id: gid, seats, scores, rank, win }];
@@ -2823,12 +2981,12 @@ async function miniRound() {
 // The podium, then the prize money flies in. e: {id, seats, scores, rank, win}
 async function miniShow(e) {
   const me = e.seats.findIndex((k) => isHuman(k)), one = e.seats.filter((k) => isHuman(k)).length === 1, first = S.players[e.seats[e.rank[0]]], info = mini() ? mgInfo(e.id) : { name: 'Mini game' };
-  const list = e.seats.map((k, n) => ({ name: S.players[k].name, token: S.players[k].token, color: S.players[k].color, score: e.scores[n] })), pr = e.rank.map((n) => e.win[n]), won = one && e.rank[0] === me;
-  feed('Won ' + info.name + ', +' + fmt(e.win[e.rank[0]]), e.seats[e.rank[0]]); track('mini-podium', 'Mini game finished'); soft(false);
+  const list = e.seats.map((k, n) => ({ name: S.players[k].name, token: S.players[k].token, color: S.players[k].color, score: e.scores[n] })), pr = e.rank.map((n) => e.win[n]), top = e.scores[e.rank[0]], tied = e.scores.filter((n) => n === top && n >= 0).length, won = one && me >= 0 && e.scores[me] === top && top >= 0;
+  e.seats.forEach((k, n) => { if (e.scores[n] === top && top >= 0) feed((tied > 1 ? 'Shared first place in ' : 'Won ') + info.name + ', +' + fmt(e.win[n]), k); }); track('mini-podium', 'Mini game finished'); soft(false);
   await new Promise((res) => {
     let done = false; const fin = () => { if (done) return; done = true; if ($('.mgR', modal)) closeModal(); res(); };
-    openModal(`<div class="sheet mgR done"><h2>${esc(H.say(first.name, 'win'))}!<small>${mgSub(e.id, info.name)}</small></h2>${mgPod(e.id, list, e.rank, pr)}<div class="row foot"><button class="big" id="ok">Back to the board</button></div></div>`, (m) => { $('#ok', m).onclick = () => { Snd.click(); fin(); }; });
-    if (G3) look3('over');
+    openModal(`<div class="sheet mgR done"><h2>${tied > 1 ? 'It’s a tie!' : esc(H.say(first.name, 'win')) + '!'}<small>${mgSub(e.id, info.name)}${tied > 1 ? ' A tie shares the prizes.' : ''}</small></h2>${mgPod(e.id, list, e.rank, pr)}<div class="row foot"><button class="big" id="ok">Back to the board</button></div></div>`, (m) => { $('#ok', m).onclick = () => { Snd.click(); fin(); }; });
+    if (G3) look3('city');
     if (won || (!one && isHuman(e.seats[e.rank[0]]))) { Snd.huat(); FX.burst(innerWidth / 2, innerHeight * 0.35, 46, 'confetti'); } else Snd.good();
     if (NET) setTimeout(fin, 7000);
   });
@@ -2854,9 +3012,9 @@ function miniPage() {
   const me = { token: myToken(), color: COLORS[0] }, best = mgBest(); let offs = [];
   const end = () => { offs.forEach((f) => { try { f(); } catch (e) { /* gone already */ } }); offs = []; };
   soft(true);
-  openModal(`<div class="sheet mgS"><h2>Mini games</h2><div class="mgL">${M.list().map((g) => `<div class="mgC"><div class="mgD" data-d="${g.id}"></div><div class="mgT"><b>${esc(g.name)}</b><small>${esc(g.how)}</small><span class="mgB">${best[g.id] ? Art.ui('star') + 'Best: ' + mgSay(g.id, best[g.id]) : 'Not played yet'}</span></div><button class="big" data-g="${g.id}" aria-label="Play ${esc(g.name)}">Play</button></div>`).join('')}</div></div>`, (m) => {
+  openModal(`<div class="sheet mgS"><h2>Mini games</h2><div class="mgL">${M.list().map((g) => `<div class="mgC"><div class="mgD" data-d="${g.id}">${lookPic('mini', g.id)}</div><div class="mgT"><b>${esc(g.name)}</b><small>${esc(g.how)}</small><span class="mgB">${best[g.id] ? Art.ui('star') + 'Best: ' + mgSay(g.id, best[g.id]) : 'Not played yet'}</span></div><button class="big" data-g="${g.id}" aria-label="Play ${esc(g.name)}">Play</button></div>`).join('')}</div></div>`, (m) => {
     modalCancel = () => { end(); if (redrawHome) redrawHome(); };
-    m.querySelectorAll('[data-d]').forEach((d) => { try { offs.push(M.demo(d.dataset.d, d, me)); } catch (e) { /* a card without a picture still works */ } });
+    m.querySelectorAll('[data-d]').forEach((d) => { if (d.firstElementChild) return; try { offs.push(withDrawings(() => M.demo(d.dataset.d, d, me))); } catch (e) { /* a card without a picture still works */ } });
     m.querySelectorAll('[data-g]').forEach((b) => b.onclick = () => { Snd.click(); end(); closeModal(); miniQuick(b.dataset.g); });
   });
 }
@@ -2870,7 +3028,7 @@ async function miniQuick(id) {
   const r = await mgPlay(id, { players: list, me: 0, seed: 1 + Math.floor(Math.random() * 1e9) }); if (!bodyC.contains('home')) return;
   if (!r || r.skipped) { miniPage(); return; }
   if (!r.drawn) { toast('Mini games need the 3D city, and this phone can’t show it right now.'); miniPage(); return; }
-  const ranks = mgRank(r.scores, r.order), mine = r.scores[0], had = mgBest()[id] || 0, won = ranks[0] === 0, rec = mgKeep(id, mine, won);
+  const ranks = mgRank(r.scores, r.order), mine = r.scores[0], had = mgBest()[id] || 0, won = mine > 0 && mine === Math.max(...r.scores), rec = mgKeep(id, mine, won);
   list.forEach((p, k) => { p.score = r.scores[k]; }); soft(true);
   openModal(`<div class="sheet mgR done"><h2>${won ? esc(H.say('You', 'win')) + '!' : ranks[0] > 0 ? esc(list[ranks[0]].name) + ' wins' : ''}<small>${mgSub(id, mgInfo(id).name)}</small></h2><div class="mgN"><b>${mgSay(id, mine)}</b><span class="${rec ? 'new' : ''}">${rec ? (had ? 'New best! Before: ' + mgSay(id, had) : 'Your first score. Beat it!') : had ? 'Your best: ' + mgSay(id, had) : 'Not this time. Go again?'}</span></div>${mgPod(id, list, ranks)}<div class="row foot"><button class="alt" id="mgOk">Done</button><button class="big" id="mgAgain" style="flex-grow:2">Again</button></div></div>`, (m) => {
     modalCancel = miniPage; $('#mgOk', m).onclick = () => { Snd.click(); closeModal(); miniPage(); }; $('#mgAgain', m).onclick = () => { Snd.click(); closeModal(); miniQuick(id); };
@@ -2913,7 +3071,7 @@ function dailyResult() {
 
 // Anonymous play counts (GoatCounter, no cookies, no names). Only on the GitHub site.
 const STATS_ON = /(^|\.)github\.io$/.test(location.hostname) && !/[?&]nostats=1/.test(location.search);
-const APP_VER = '3.0.0';
+const APP_VER = '3.1.0';
 if (STATS_ON) {
   const g = document.createElement('script');
   g.async = true; g.src = 'https://gc.zgo.at/count.js';
@@ -2961,7 +3119,7 @@ function startGame(cfg) {
   else begin();
 }
 function begin() {
-  runId++; busy = false; rushing = false; [...naps].forEach((x) => x.end()); miniAbort(); if (S && S.mini && (!NET || NET.host)) delete S.mini;
+  runId++; busy = false; rushing = false; [...naps].forEach((x) => x.end()); CARRY = { p: S ? S.turn : -1, ev: [] }; miniAbort(); if (S && S.mini && (!NET || NET.host)) delete S.mini;
   bodyC.remove('ended');
   // Tapped Play before the city was ready: give it a moment, then start with whatever there is.
   if (state3 === 'loading' && !begin.waited) {
@@ -2974,6 +3132,7 @@ function begin() {
   if (G3) enter3();
   buildBoard();
   if (G3) rest3(); else { renderAll(); placeAll(); }
+  koelMorning(); koelWatch();
   if (S.ballot && !S.turns && !S.ballotShown) { S.ballotShown = true; save(); ballotSheet(begin); return; }
   if (S.powers && !S.turns && !S.metShown) { S.metShown = true; save(); meetSheet(begin); return; }
   if (!S.turns && S.phase === 'roll' && !S.dice[0]) msg(isHuman(S.turn) ? 'Tap Roll to start!' : S.players[S.turn].name + ' starts.');
@@ -2997,7 +3156,8 @@ function ballotSheet(done) {
   soft(false);
   const rows = S.players.map((p, k) => `<div class="li" style="border-left-color:${p.color}"><div class="tk">${Art.token(p.token)}</div><div class="t"><b>${esc(p.name)}</b><small>${(S.ballot[k] || []).map((i) => esc(H.SQ[i].name)).join(' + ')}</small></div></div>`).join('');
   openModal(`<div class="sheet ballot half"><h2>BTO Ballot results!</h2><p class="sub">Everyone's ballot kena. You each got 2 homes, paid from your starting money. Trade to complete a set!</p><div class="list">${rows}</div><div class="row foot"><button class="big" id="ok">Huat, let's go</button></div></div>`, (m) => {
-    Snd.huat(); FX.burst(innerWidth / 2, innerHeight / 3, 50, 'confetti'); if (G3) look3('over');
+    // First light: the pieces are still asleep while the bird calls. Then the camera goes up to show the ballot.
+    if (G3 && Date.now() - dawnAt < 1500) { look3('follow', { k: S.turn }); setTimeout(() => { if (S && $('.ballot', modal)) look3('over'); }, 2500); } else { Snd.huat(); FX.burst(innerWidth / 2, innerHeight / 3, 50, 'confetti'); if (G3) look3('over'); }
     S.ballot.flat().forEach((i, n) => setTimeout(() => pulse(i), n * 90));
     $('#ok', m).onclick = () => { closeModal(); done(); };
   });
@@ -3127,7 +3287,7 @@ function face(k, mood) {
   [$('#t' + k), $('#pl' + k + ' .tk')].forEach((host) => {
     if (!host) return;
     const old = host.querySelector('.face'); if (old) old.remove();
-    const f = document.createElement('span'); f.className = 'face'; f.innerHTML = Art.face(mood); f.setAttribute('aria-hidden', 'true');
+    const pic = portrait(S.players[k].token, FACE3[mood] || 'happy'), f = document.createElement('span'); f.className = pic ? 'face own' : 'face'; f.innerHTML = pic || Art.face(mood); f.setAttribute('aria-hidden', 'true');
     host.appendChild(f); setTimeout(() => f.remove(), 1700);
   });
 }
@@ -3212,15 +3372,16 @@ function luckSheet() {
   const p = S.turn, pl = S.players[p], a = LUCK.after || {}, n = spinsOf(p), tix = S.luck.tix[p];
   LUCK.after = null; $('#tip').classList.remove('show');
   const can = H.SPIN_BETS.filter((b) => b <= pl.cash);
-  if (!can.includes(LUCK.bet)) LUCK.bet = can.includes(H.SPIN_BETS[1]) ? H.SPIN_BETS[1] : can[0] || H.SPIN_BETS[0];
+  if (!prefs.spun && LUCK.bet !== H.SPIN_BETS[0]) LUCK.bet = 0; // the tip says to start small
+  if (!can.includes(LUCK.bet)) LUCK.bet = prefs.spun && can.includes(H.SPIN_BETS[1]) ? H.SPIN_BETS[1] : can[0] || H.SPIN_BETS[0];
   const kind = H.kindness(S, p), winPct = Math.round(100 * Math.min(1, H.SPIN_PAYS.reduce((a, o) => a + o.odds, 0) * kind)), kindTxt = 'Your chance of a cash win: ' + winPct + '%' + (kind > 1 ? ', better because you are last.' : kind < 1 ? ', lower because you are leading.' : '.');
   const why = pl.jail ? 'No jackpot machine in Tekong.' : n <= 0 ? 'No spins left. Pass Payday to get one.' : pl.cash < H.SPIN_BETS[0] ? 'Not enough cash to spin.' : '';
   soft(true);
   openModal(`<div class="sheet luck" data-tab="${LUCK.tab || 'jack'}"><div class="tabs lt"><button data-lt="jack">Jackpot</button><button data-lt="four">4D pool</button></div><div class="cab"><div class="cabT"><span>Jackpot</span><b class="led">${potSay()}</b></div>
-    ${reelsHTML(a.reels || [0, 0, 0])}
-    <p class="cabM${a.bad ? ' bad' : a.msg ? ' good' : ''}" aria-live="polite">${esc(a.msg || 'Pot must drop by ' + fmt(H.POT_CAP))}</p>
+    ${reelsHTML(a.reels || [1, 4, 2])}
+    <p class="cabM${a.bad ? ' bad' : a.msg ? ' good' : ''}" aria-live="polite">${esc(a.msg || 'Someone always wins the pot before it reaches ' + fmt(H.POT_CAP) + '.')}</p>
     ${PAYS_HTML()}
-    ${prefs.spun ? '' : `<p class="new1">New here? Bet ${fmt(H.SPIN_BETS[0])} and see how. Game money only.</p>`}
+    ${prefs.spun ? '' : `<p class="new1">New here? Start with ${fmt(H.SPIN_BETS[0])} and see how. Game money only.</p>`}
     <div class="bets" role="radiogroup" aria-label="Your bet">${H.SPIN_BETS.map((b) => `<button role="radio" data-bet="${b}" aria-checked="${b === LUCK.bet}"${b > pl.cash ? ' disabled' : ''}><b>${fmt(b)}</b><small>${H.potShare(b) >= 1 ? 'all' : H.potShare(b) >= 0.5 ? 'half' : 'a quarter'}<br>of the pot</small></button>`).join('')}</div><small class="cabN">${kindTxt}</small>
     <button class="big spinB" id="spin"${why ? ' disabled' : ''}>${why ? 'Spin' : 'Spin' + (n > 1 ? ' (' + n + ' left)' : '')}</button>${why ? `<small class="whyNot">${why}</small>` : ''}</div>
     <div class="four"><div class="fourH"><b>4D pool ${fmt(H.fourPool(S))}</b><span>${fourWhen()}</span></div>${tix != null
@@ -3363,10 +3524,10 @@ async function flipShow(e) {
   }
 }
 async function homeShow(e) {
-  if (!isHuman(e.p)) { feed('Took home ' + fmt(e.win) + ' from the jackpot machine', e.p); if (e.win >= 2000 && !e.pot) { banner('Huat Ah!', S.players[e.p].name + ' takes home the winnings', 'huat', e.win); await Wread(1500, 1100); } return; }
+  if (!isHuman(e.p)) { feed('Took home ' + fmt(e.win) + ' from the jackpot machine', e.p); if (e.win >= 2000 && !e.pot) { banner('HUAT AH!', S.players[e.p].name + ' takes home the winnings', 'huat', e.win); await Wread(1500, 1100); } return; }
   feed('Took home ' + fmt(e.win) + ' from the jackpot machine', e.p);
   closeModal();
-  banner('Huat Ah!', H.say(S.players[e.p].name, 'take') + ' home', 'huat', e.win); face(e.p, 'money');
+  banner('HUAT AH!', H.say(S.players[e.p].name, 'take') + ' home', 'huat', e.win); face(e.p, 'money');
   await Wread(1500, 1100);
 }
 // The 4D pool draw: one number rolls out digit by digit, then the bank's number, then who was closest.
@@ -3437,6 +3598,42 @@ async function hostAgain(r, quit) {
   room.onChange = () => { if (NET && NET.room === room) NET.relays = room.relays; };
   lastCfg = r.cfg || null; FEED = []; TIPS_SEEN = new Set(); busy = false; S = r.S; seatKinds();
   if (modal.classList.contains('show')) closeModal(); leaveHome(); begin(); toast('You are back. Friends rejoin by themselves.');
+}
+// ---------------- The uwu bird ----------------
+// The Asian koel wakes the whole island before dawn. Here it opens the game, nags whoever keeps the table waiting, and hides a secret.
+const koelOn = () => prefs.koel !== false;
+let dawnAt = 0;
+function koelMorning() {
+  if (!G3 || !S || S.turns || S.dawn) return; S.dawn = 1; dawnAt = Date.now(); c3('koel', 'dawn');
+  if (!koelOn()) { setTimeout(() => c3('koel', 6), 1700); return; } toast('5.30am. uwu… uwu… uWU!'); clearTimeout(toastT); toastT = setTimeout(() => $('#toast').classList.remove('on'), 2700);
+  [[1, 1], [2, 3], [4, 6]].forEach(([l, city], k) => setTimeout(() => { if (S && !document.hidden) { Snd.koel(l); c3('koel', city); } }, 150 + k * 800)); // the third call wakes everybody
+}
+// Your turn and nothing happens: after 12 seconds it starts, every 6 seconds louder, 7 times. Any touch stops it.
+const KOEL_SAY = ['uwu?', 'uwu? uwu?', 'uWU! Your turn.', 'uwu… uWU!', 'uWU! uWU! Eh, your turn lah.', 'uWU!! uWU!!', 'uwu? uwu? uWU!! Your turn lah!'];
+let koelAt = Date.now(), koelN = 0;
+const koelRest = () => { koelAt = Date.now(); if (koelN) { koelN = 0; const el = $('#toast'); if (el && el.dataset.k) { el.classList.remove('on'); delete el.dataset.k; } } };
+['pointerdown', 'keydown', 'wheel'].forEach((t) => addEventListener(t, koelRest, { capture: true, passive: true }));
+let koelI = 0; // runs only while a 3D game is on
+const koelWatch = () => { perfWas = null; clearInterval(koelI); koelI = 0; koelRest(); if (G3) koelI = setInterval(koelLook, 1000); };
+function koelLook() {
+  if (!S || bodyC.contains('home')) { clearInterval(koelI); koelI = 0; return; }
+  perfLook();
+  const mine = G3 && S && !busy && S.phase !== 'over' && !document.hidden && !photo && !mgOn && !bodyC.contains('home') && isHuman(actorNow()) && !$('.howto,.rules,.togs,.stand,.tradeSheet,.mgI,.mgR', modal);
+  if (!mine) { koelAt = Date.now(); koelN = 0; return; }
+  if (!koelOn() || koelN >= 7 || Date.now() - koelAt < 12000 + koelN * 6000) return;
+  koelN++; Snd.koel(koelN); c3('koel', koelN); toast(KOEL_SAY[koelN - 1]); $('#toast').dataset.k = 1;
+}
+// Tap the bird: one step louder each time. The seventh time everybody has had enough.
+let tapN = 0, tapT = 0;
+function koelTap() {
+  clearTimeout(tapT); tapT = setTimeout(() => { tapN = 0; }, 9000); tapN++; Snd.koel(tapN); c3('koel', tapN); buzz(15 * tapN);
+  if (tapN < 7) return; tapN = 0; const n = S && !bodyC.contains('home') ? S.players.length : 4;
+  setTimeout(() => {
+    c3('koel', 'oi'); for (let k = 0; k < n; k++) { const at = c3('screen', k); if (at && at.on) floatXY(at.x, at.y - 26, 'OI!', '#c4162a'); }
+    Snd.slam(); toast('OI! Some people are sleeping!');
+    const L = looks(); if (L.got.includes('outfit:koel')) return; L.got.push('outfit:koel'); L.fresh.push('outfit:koel'); saveLooks();
+    setTimeout(() => toast('The uwu bird likes you. It is in your Collection.'), 2600); if (redrawHome && bodyC.contains('home')) setTimeout(redrawHome, 2600);
+  }, 700);
 }
 // ---- someone is taking very long ----
 const IDLE = 45, IDLE_WARN = 15;
@@ -4023,7 +4220,7 @@ function checkUpdate() {
 const joinParam = (() => { try { return (new URLSearchParams(location.search).get('join') || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4); } catch (e) { return ''; } })();
 
 // test hooks
-window.__huat = { get S() { return S; }, set S(v) { S = v; }, act, H, next, get G3() { return G3; }, get state3() { return state3; }, load3, flat3, enter3, begin: () => { leaveHome(); begin(); }, banner, tip, menu, standSheet, showSquare, play, prefs, closeModal, onlineSheet, sync, renderAll, placeAll, buildBoard, get busy() { return busy; }, get NET() { return NET; }, COLORS };
+window.__huat = { get S() { return S; }, set S(v) { S = v; }, act, H, next, get G3() { return G3; }, get state3() { return state3; }, load3, flat3, enter3, begin: () => { leaveHome(); begin(); }, banner, tip, menu, standSheet, showSquare, play, prefs, closeModal, onlineSheet, koelTap, sharePicture: (mom) => sharePicture(S.players.map((p, k) => ({ p, k, v: H.netWorth(S, k) })).sort((a, b) => b.v - a.v), [], mom).then((b) => ({ size: b && b.size, fit: sharePicture.fit, url: b && URL.createObjectURL(b) })), SHARE_LINES, sync, renderAll, placeAll, buildBoard, get busy() { return busy; }, get NET() { return NET; }, COLORS };
 setup();
 if (joinParam) onlineSheet(joinParam);
 checkUpdate();
