@@ -3,6 +3,7 @@
  if(!S) return 'nogame';
  if(m){ const q=s=>m.querySelector(s), c=m.firstElementChild.className.replace(/ half/,'');
   if(q('.picWrap')) {q('[data-p=x]').click(); return 'pic';}
+  if(q('#mtY')){(window.__mt=!window.__mt)?q('#mtN').click():q('#mtY').click();return 'match';}
   if(q('#mgGo')){q('#mgGo').click();return 'mini go';}
   if(q('#mgOk')){q('#mgOk').click();return 'mini done';}
   if(q('#again')) return 'over';

@@ -43,7 +43,7 @@ with sync_playwright() as p:
         if s['modal']:
             kind = re.sub(r'\d.*', '', s['modal'])
             if s['phase'] == 'over':
-                once('over1', 'results 1', 1500); run(pg, 5000); once('over2', 'results 2', 3500); once('over3', 'results 3', 4000)
+                once('over1', 'results 1', 1500); run(pg, 5000); once('over2', 'results 2', 3500); once('over3', 'results 3', 9000)
                 break
             once('m:' + kind, 'screen ' + s['modal'], 900)
         elif s['human'] and not s['busy'] and s['phase'] == 'roll':
@@ -55,6 +55,6 @@ with sync_playwright() as p:
         pg.evaluate(DRIVE); run(pg, 330)
         if time.time() - t0 > 1500: print('time up'); break
     ag = pg.query_selector('#share')
-    if ag:
+    if ag and ag.is_visible():
         ag.click(); run(pg, 3000); time.sleep(1); snap('share picture')
     print('errors', errs(pg)); json.dump(shots, open(f'{out}/shots.json', 'w')); b.close()
